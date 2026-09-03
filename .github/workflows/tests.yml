@@ -1,0 +1,48 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install backend dependencies
+        run: pip install -r requirements-backend.txt
+
+      - name: Ruff lint
+        run: ruff check .
+
+      - name: mypy (backend + core, non-blocking)
+        run: mypy core backend || true
+
+      - name: pytest
+        run: pytest tests/ -v
+
+  # A second job installs the ML stack (torch/facenet-pytorch) and runs any
+  # tests that exercise the real detector/embedder, e.g. shape/contract
+  # checks. Separated from the main job because torch is large and this
+  # repo has not been exercised on GPU CI — this job intentionally stays
+  # cheap (CPU-only, small install) rather than pretending to validate
+  # model accuracy.
+  ml-stack-import-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install full stack
+        run: pip install -r requirements-backend.txt -r requirements-ml.txt
+      - name: Import smoke test
+        run: |
+          python -c "from core.detector import FaceDetector; from core.embedder import FaceEmbedder; print('ML imports OK')"

@@ -1,0 +1,50 @@
+# Personal Markdowns
+INFO.md
+ARCHITECTURE.md
+PRIVACY.md
+ROADMAP.md
+SECURITY.md
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Data (never commit user data or biometric artifacts)
+data/
+evaluation/results/
+*.pth
+*.pt
+*.onnx
+*.safetensors
+models/
+
+# Jupyter (legacy — no notebooks in this project)
+*.ipynb
+.ipynb_checkpoints/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test / coverage
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage

@@ -1,0 +1,109 @@
+"""
+core/config.py
+---------------
+Centralized, environment-driven configuration for VisiTrack.
+
+Every tunable parameter that was previously hard-coded (thresholds, paths,
+device selection, etc.) is defined here and can be overridden via
+environment variables. This module has zero heavy dependencies (no torch,
+no facenet) so it can be imported cheaply by any layer (CLI, API, tests).
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+PACKAGE_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _env_str(name: str, default: str) -> str:
+    return os.environ.get(name, default)
+
+
+def _env_float(name: str, default: float) -> float:
+    val = os.environ.get(name)
+    return float(val) if val is not None else default
+
+
+def _env_int(name: str, default: int) -> int:
+    val = os.environ.get(name)
+    return int(val) if val is not None else default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    val = os.environ.get(name)
+    if val is None:
+        return default
+    return val.strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    """
+    Immutable application settings, resolved once at import time from the
+    process environment. Nothing here is a claim about calibration — see
+    ARCHITECTURE.md / evaluation/ for how FACE_MATCH_THRESHOLD should
+    actually be chosen for a given deployment and model.
+    """
+
+    env: str = field(default_factory=lambda: _env_str("VISITRACK_ENV", "development"))
+    log_level: str = field(default_factory=lambda: _env_str("LOG_LEVEL", "INFO"))
+
+    # -- Storage -----------------------------------------------------------
+    data_dir: Path = field(
+        default_factory=lambda: Path(_env_str("VISITRACK_DATA_DIR", str(PACKAGE_ROOT / "data")))
+    )
+    database_url: str = field(
+        default_factory=lambda: _env_str(
+            "DATABASE_URL", f"sqlite:///{PACKAGE_ROOT / 'data' / 'visitrack.db'}"
+        )
+    )
+    redis_url: str = field(default_factory=lambda: _env_str("REDIS_URL", "redis://localhost:6379/0"))
+
+    # -- Model / device ------------------------------------------------------
+    model_path: str = field(default_factory=lambda: _env_str("MODEL_PATH", ""))
+    model_version: str = field(default_factory=lambda: _env_str("MODEL_VERSION", "facenet-vggface2-baseline"))
+    device: str = field(default_factory=lambda: _env_str("DEVICE", "auto"))  # auto | cpu | cuda
+
+    # -- Detection / embedding -----------------------------------------------
+    face_image_size: int = field(default_factory=lambda: _env_int("FACE_IMAGE_SIZE", 160))
+    min_face_size: int = field(default_factory=lambda: _env_int("MIN_FACE_SIZE", 40))
+    detector_confidence_threshold: float = field(
+        default_factory=lambda: _env_float("DETECTOR_CONFIDENCE_THRESHOLD", 0.90)
+    )
+
+    # -- Matching -------------------------------------------------------------
+    # NOTE: 0.72 is the value inherited from the original project. It has not
+    # been experimentally calibrated on this deployment's data. Run
+    # evaluation/calibration.py against real enrollment/verification pairs
+    # before trusting this in production. See README "Evaluation" section.
+    face_match_threshold: float = field(default_factory=lambda: _env_float("FACE_MATCH_THRESHOLD", 0.72))
+    top_k: int = field(default_factory=lambda: _env_int("TOP_K", 5))
+    index_backend: str = field(default_factory=lambda: _env_str("INDEX_BACKEND", "BRUTE_FORCE"))  # BRUTE_FORCE|FAISS|PGVECTOR
+
+    # -- Quality gating (defaults are heuristic starting points, not
+    # calibrated against a labeled quality dataset — tune per deployment) ---
+    quality_min_blur_score: float = field(default_factory=lambda: _env_float("QUALITY_MIN_BLUR_SCORE", 60.0))
+    quality_min_brightness: float = field(default_factory=lambda: _env_float("QUALITY_MIN_BRIGHTNESS", 40.0))
+    quality_max_brightness: float = field(default_factory=lambda: _env_float("QUALITY_MAX_BRIGHTNESS", 235.0))
+    quality_min_face_size_ratio: float = field(default_factory=lambda: _env_float("QUALITY_MIN_FACE_SIZE_RATIO", 0.08))
+    quality_max_abs_yaw: float = field(default_factory=lambda: _env_float("QUALITY_MAX_ABS_YAW", 35.0))
+
+    # -- Liveness ---------------------------------------------------------
+    liveness_enabled: bool = field(default_factory=lambda: _env_bool("LIVENESS_ENABLED", False))
+    liveness_min_confidence: float = field(default_factory=lambda: _env_float("LIVENESS_MIN_CONFIDENCE", 0.6))
+
+    # -- Real-time recognition / attendance debouncing ----------------------
+    recognition_frame_interval: int = field(default_factory=lambda: _env_int("RECOGNITION_FRAME_INTERVAL", 5))
+    temporal_vote_window: int = field(default_factory=lambda: _env_int("TEMPORAL_VOTE_WINDOW", 5))
+    attendance_cooldown_seconds: int = field(default_factory=lambda: _env_int("ATTENDANCE_COOLDOWN_SECONDS", 60))
+
+    # -- Auth ---------------------------------------------------------------
+    jwt_secret: str = field(default_factory=lambda: _env_str("JWT_SECRET", "dev-secret-change-me"))
+    jwt_algorithm: str = field(default_factory=lambda: _env_str("JWT_ALGORITHM", "HS256"))
+    jwt_expire_minutes: int = field(default_factory=lambda: _env_int("JWT_EXPIRE_MINUTES", 60 * 8))
+
+
+settings = Settings()

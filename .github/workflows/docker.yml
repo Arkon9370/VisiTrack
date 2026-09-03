@@ -1,0 +1,19 @@
+name: docker
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-backend-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build CPU backend image (no ML stack)
+        run: docker build -t visitrack-backend:ci --build-arg INSTALL_ML=false .
+      # The ML-enabled image (INSTALL_ML=true) is intentionally not built in
+      # CI — it pulls in torch and takes several minutes + a much larger
+      # runner disk budget than is worth spending on every push. Build it
+      # locally with:
+      #   docker build -t visitrack-backend:ml --build-arg INSTALL_ML=true .

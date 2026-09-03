@@ -1,0 +1,26 @@
+# VisiTrack — backend/API requirements (no ML stack).
+# Sufficient to run the FastAPI backend's non-recognition endpoints
+# (health, users, auth, attendance history) and the full test suite.
+# Install requirements-ml.txt as well to enable /recognition/* and
+# /attendance/login|logout, and the legacy Gradio app.
+
+fastapi>=0.110.0
+uvicorn[standard]>=0.29.0
+python-multipart>=0.0.9
+sqlalchemy>=2.0.0
+pydantic>=2.6.0
+pydantic-settings>=2.2.0
+passlib[bcrypt]>=1.7.4
+bcrypt==4.0.1          # pinned: passlib's bcrypt backend probe breaks on bcrypt>=4.1 (see backend/security.py)
+python-jose[cryptography]>=3.3.0
+alembic>=1.13.0
+psycopg2-binary>=2.9.9  # Postgres driver for production DATABASE_URL
+redis>=5.0.0
+numpy>=1.24.0
+Pillow>=10.0.0
+
+# Testing / quality
+pytest>=8.0.0
+httpx>=0.27.0
+ruff>=0.4.0
+mypy>=1.9.0

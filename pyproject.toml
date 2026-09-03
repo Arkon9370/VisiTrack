@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "visitrack"
+version = "2.0.0"
+description = "Face-recognition attendance platform: CV pipeline, FastAPI backend, and a legacy Gradio demo."
+requires-python = ">=3.10"
+readme = "README.md"
+
+[tool.setuptools.packages.find]
+include = ["core*", "backend*", "training*", "evaluation*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+exclude = ["legacy_gradio", "*.ipynb"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = [
+    "E501",  # line length is a soft target, not a hard failure
+    "B008",  # FastAPI's Depends(...)-as-default-argument is the idiomatic pattern
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = [
+    "ignore::DeprecationWarning:passlib.*",
+    "ignore::DeprecationWarning:starlette.testclient",
+]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_ignores = false
+exclude = ["legacy_gradio", "training", "evaluation"]

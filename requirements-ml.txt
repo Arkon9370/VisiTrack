@@ -1,0 +1,20 @@
+# VisiTrack — ML/CV requirements (face detection + embedding + training).
+# Install in addition to requirements-backend.txt to enable:
+#   - /api/v1/recognition/* and /api/v1/attendance/login|logout
+#   - the legacy Gradio demo (app.py)
+#   - training/ (fine-tuning, ArcFace)
+#   - evaluation/ (calibration.py, benchmark.py — these import core.embedder)
+#
+# NOT installed by default in this repo's CI (see .github/workflows/) because
+# torch is large and CI here runs on CPU runners without a GPU to exercise
+# it meaningfully; install locally / in a GPU environment to actually run
+# detection, embedding, training, or calibration.
+
+torch>=2.1.0
+torchvision>=0.16.0
+facenet-pytorch>=2.5.3
+tqdm>=4.66.0
+gradio>=4.20.0
+
+# Optional scaling path — see core/matcher.py::FAISSIndex
+# faiss-cpu>=1.7.4

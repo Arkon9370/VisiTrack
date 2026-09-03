@@ -1,0 +1,87 @@
+# VisiTrack local production-style stack.
+#
+#   docker compose up --build              # backend (no ML stack) + postgres + redis
+#   docker compose --profile ml up --build # also builds the ML-enabled backend image
+#
+# NOT verified running end-to-end in the environment that produced this
+# repo (no Docker daemon available there) — review before relying on it,
+# and see README "Deployment" for the exact commands to validate locally.
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: visitrack
+      POSTGRES_PASSWORD: visitrack
+      POSTGRES_DB: visitrack
+    ports:
+      - "5432:5432"
+    volumes:
+      - visitrack_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U visitrack"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        INSTALL_ML: "false"
+    environment:
+      VISITRACK_ENV: production
+      DATABASE_URL: postgresql+psycopg2://visitrack:visitrack@postgres:5432/visitrack
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-prod}
+      FACE_MATCH_THRESHOLD: ${FACE_MATCH_THRESHOLD:-0.72}
+      INDEX_BACKEND: ${INDEX_BACKEND:-BRUTE_FORCE}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - visitrack_data:/app/data
+
+  backend-ml:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        INSTALL_ML: "true"
+    profiles: ["ml"]
+    environment:
+      VISITRACK_ENV: production
+      DATABASE_URL: postgresql+psycopg2://visitrack:visitrack@postgres:5432/visitrack
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-prod}
+      FACE_MATCH_THRESHOLD: ${FACE_MATCH_THRESHOLD:-0.72}
+      INDEX_BACKEND: ${INDEX_BACKEND:-BRUTE_FORCE}
+    ports:
+      - "8001:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - visitrack_data:/app/data
+
+volumes:
+  visitrack_pg_data:
+  visitrack_data:
