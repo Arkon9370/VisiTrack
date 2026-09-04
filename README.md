@@ -2,7 +2,9 @@
 
 **A face-recognition attendance platform built around a modular CV pipeline (MTCNN + FaceNet), with a FastAPI/SQL backend and a Gradio web interface.**
 
-**Status**: `WORK IN PROGRESS`
+**Status**: **Active Development**
+- core authentication, attendance and quality-gating implemented
+- backend pipelines, security hardening and broader-scale benchmarking ongoing.
 
 
 ---
