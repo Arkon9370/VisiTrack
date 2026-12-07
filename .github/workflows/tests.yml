@@ -2,47 +2,53 @@ name: tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, development, Arka/development]
   pull_request:
 
 jobs:
-  lint-and-test:
+  backend:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.10', '3.11', '3.12']
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-          cache: "pip"
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: python -m pip install -r requirements-dev.txt -e .
+      - run: ruff check .
+      - run: mypy core backend
+      - run: pytest
 
-      - name: Install backend dependencies
-        run: pip install -r requirements-backend.txt
-
-      - name: Ruff lint
-        run: ruff check .
-
-      - name: mypy (backend + core, non-blocking)
-        run: mypy core backend || true
-
-      - name: pytest
-        run: pytest tests/ -v
-
-  # A second job installs the ML stack (torch/facenet-pytorch) and runs any
-  # tests that exercise the real detector/embedder, e.g. shape/contract
-  # checks. Separated from the main job because torch is large and this
-  # repo has not been exercised on GPU CI — this job intentionally stays
-  # cheap (CPU-only, small install) rather than pretending to validate
-  # model accuracy.
-  ml-stack-import-check:
+  browser-and-training:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-      - name: Install full stack
-        run: pip install -r requirements-backend.txt -r requirements-ml.txt
-      - name: Import smoke test
-        run: |
-          python -c "from core.detector import FaceDetector; from core.embedder import FaceEmbedder; print('ML imports OK')"
+          python-version: '3.11'
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: python -m pip install torch==2.2.2 torchvision==0.17.2 --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -r requirements-dev.txt -r requirements-ml.txt -e .
+      - run: pytest
+      - run: python -m training.train --smoke --output "${RUNNER_TEMP}/visitrack-smoke"
+      - run: npm ci --no-audit --no-fund
+        working-directory: frontend
+      - run: npm run lint && npm run typecheck && npm run build
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: npm run test:e2e
+        working-directory: frontend
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-results
+          path: frontend/test-results/

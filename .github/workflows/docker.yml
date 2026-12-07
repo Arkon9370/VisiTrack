@@ -6,14 +6,15 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-backend-image:
+  build-local-image:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build CPU backend image (no ML stack)
-        run: docker build -t visitrack-backend:ci --build-arg INSTALL_ML=false .
-      # The ML-enabled image (INSTALL_ML=true) is intentionally not built in
-      # CI — it pulls in torch and takes several minutes + a much larger
-      # runner disk budget than is worth spending on every push. Build it
-      # locally with:
-      #   docker build -t visitrack-backend:ml --build-arg INSTALL_ML=true .
+      - run: docker build -t visitrack:ci --build-arg INSTALL_ML=false .
+      - name: Check the bundled frontend and the local API
+        run: |
+          docker run -d --name visitrack-ci -p 127.0.0.1:8000:8000 visitrack:ci
+          curl --retry 12 --retry-delay 1 --retry-connrefused --fail http://127.0.0.1:8000/api/v1/health
+          curl --fail http://127.0.0.1:8000/ | grep 'VisiTrack'
+      - if: always()
+        run: docker logs visitrack-ci

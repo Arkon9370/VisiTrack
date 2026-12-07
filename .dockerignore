@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+.venv*
+.npm-cache-visitrack
+data
+**/__pycache__
+**/node_modules
+**/dist
+frontend/.e2e
+frontend/test-results
+frontend/playwright-report
+docs/screenshots
