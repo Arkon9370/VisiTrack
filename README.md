@@ -1,144 +1,62 @@
 # VisiTrack
 
-**A face-recognition attendance platform built around a modular CV pipeline (MTCNN + FaceNet), with a FastAPI/SQL backend and a Gradio web interface.**
+VisiTrack runs face-based attendance on one laptop. The browser handles the webcam and FastAPI serves the React app, attendance API and admin workspace on the same local port. SQLite, model files and datasets stay on the laptop. Training and preprocessing run in a local subprocess.
 
-**Status**: **Active Development**
-- core authentication, attendance and quality-gating implemented
-- backend pipelines, security hardening and broader-scale benchmarking ongoing.
+![VisiTrack attendance overview in light mode](docs/screenshots/overview-light.png)
 
+[Dark-mode screenshot](docs/screenshots/overview-dark.png) · [Architecture](docs/ARCHITECTURE.md) · [Operations](docs/OPERATIONS.md)
 
----
+## Quick start
 
+Install Python 3.10–3.12 and Node.js 22 with npm. Clone the repository and run the commands from its root.
 
-## Overview
-
-VisiTrack is a browser-based attendance system that authenticates people using their face instead of passwords. It runs as a single Python application with a *Gradio* web interface, so anyone on the local network can register, log in, and log out from their browser.
-
-Rather than relying on a single enrollment photo, VisiTrack asks each new user to complete a *guided 7-photo registration flow*, capturing their face from multiple angles and under different conditions. Those photos are turned into embeddings and averaged into a single, more robust identity vector.
-
----
-## How It Works
-
-1. A webcam frame is captured in the browser and sent to the Python backend.
-2. *MTCNN* finds the face in the frame and returns an aligned, cropped, `160×160` px image.
-3. That crop is passed through *InceptionResnetV1* (a FaceNet-style backbone, pretrained on VGGFace2), producing a *512-dimensional embedding* vector that represents "what this face looks like" in a way that's easy to compare mathematically.
-4. The embedding is *L2-normalized*, so its length is always 1 and only its *direction* carries identity information.
-5. During login, the live embedding is compared against every stored user embedding using *cosine similarity*. The closest match is accepted if its similarity is at or above a configurable threshold (default `0.72`); otherwise the face is treated as unrecognized.
-
-```
-Webcam frame
-     │
-     ▼
-MTCNN face detection + alignment  ->  160×160 aligned crop
-     │
-     ▼
-InceptionResnetV1 (VGGFace2-pretrained)  ->  512-d embedding
-     │
-     ▼
-L2 normalization
-     │
-     ▼
-Cosine similarity vs. stored embeddings
-     │
-     ▼
-similarity ≥ threshold ?  ->  LOGIN / LOGOUT event  ->  CSV log
-                          ->  Rejected / "not recognized"
-```
-
----
-
-
-## Quality check
-
-`core/quality.py` computes, per frame, and gates enrollment/recognition on:
-
-- **Blur**: variance of a discrete Laplacian filter over the face crop (no OpenCV dependency just plain numpy convolution).
-- **Brightness**: mean grayscale intensity.
-- **Face size**: bounding-box area vs. frame area.
-- **Pose**: a coarse geometric heuristic from 5-point landmarks (eye-line tilt for roll, nose offset from eye-midpoint for yaw) — explicitly *not* a learned head-pose model; pitch is not estimated from 5 points.
-- **Detection confidence**: passed through from MTCNN.
-
----
-
-## Liveness / anti-spoofing
-
-`core/liveness.py::ChallengeResponseLiveness` issues a random challenge (turn left/right, look up/down) and checks that the estimated head pose actually moved that direction across a frame sequence.
-
----
-
-## Model training
-
-`training/` supports fine-tuning the FaceNet backbone with either:
-
-- **`cross_entropy`** — the original project's approach (label-smoothed CE on a softmax head).
-- **`arcface`** — additive angular margin loss (`training/losses.py`).
+**macOS and Linux**
 
 ```bash
-python -m training.train \
-    --data_dir  /path/to/dataset \
-    --output    data/facenet_finetuned.pth \
-    --loss      arcface \
-    --epochs    10 \
-    --lr        5e-5
+./scripts/setup.sh
+.venv/bin/python -m visitrack serve
 ```
 
----
+`VISITRACK_PYTHON=python3.11 ./scripts/setup.sh` selects a different installed interpreter. Use the CPU-specific procedure in [Operations](docs/OPERATIONS.md) for smaller CPU-only installs on Linux. The launch command is also available as `visitrack serve` after activating the virtual environment.
 
-## Vector search
+**Windows PowerShell**
 
-`core/matcher.py::EmbeddingIndex` abstracts 1:N search:
-
-- **`BruteForceIndex:`** (default) The exact cosine search via one matrix-vector product. Real, tested, dependency-free and adequate for low hundreds of users
-- **`FAISSIndex:`** `IndexFlatIP` (exact) wrapper
-  ->  install `faiss-cpu` and run `evaluation/benchmark.py`
-
----
-
-## Local setup
-
-### Backend only (no face recognition, matches what's verified in CI)
-
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements-backend.txt
-cp .env.example .env
-python -m scripts.create_admin --username admin --password 'change-me-please'
-uvicorn backend.main:app --reload
-# -> http://localhost:8000/docs
+```powershell
+.\scripts\setup.ps1
+.\.venv\Scripts\python.exe -m visitrack serve
 ```
 
-### Full stack, including face recognition
+The launcher migrates the database, builds or reuses the frontend and opens **http://localhost:8000**. Create the first admin, check camera access, then use **Prepare the model** to download the baseline once. To provision a laptop offline, place the verified weights in its data directory using the instructions in [Operations](docs/OPERATIONS.md). See **System** or run `visitrack doctor` for setup diagnostics.
 
-```bash
-pip install -r requirements-ml.txt   # torch + facenet-pytorch, large download
-uvicorn backend.main:app --reload
+1. Enroll a person with their consent and capture the seven prompted views. Crop retention and training use are separately optional.
+2. Open **Kiosk**, enable the camera, and choose **Check in** or **Check out**. The kiosk requires consecutive matching frames.
+3. View **Reports** for local-time attendance and CSV or XLSX export. Review **People** to re-enroll, deactivate or erase an enrolled person.
+4. Use **Datasets** to import authorized identity folders or ZIPs, capture samples or copy consented enrolled crops. **Training** and **Models** show run metrics, threshold calibration, and promotion or rollback. See [Datasets](docs/DATASETS.md) and [Training](docs/TRAINING.md).
+
+## Local architecture
+
+```text
+Browser (React) ── REST / JPEG WebSocket / SSE ── FastAPI
+                                                   ├── SQLite + in-memory gallery
+                                                   ├── Torch detector and embedder
+                                                   └── job subprocess ── local files and checkpoints
 ```
 
-### For Gradio UI
+The default listener is `127.0.0.1`. Admin routes use signed tokens and role checks. VisiTrack can encrypt embeddings and stored images with a local key. Read [Security](SECURITY.md) and [Privacy](PRIVACY.md) before enrolling people.
 
-```bash
-pip install -r requirements.txt      # needs the ML stack
-python app.py
-# -> http://localhost:7860
-```
+## Verification and limitations
 
----
+| Dataset | Baseline EER | Fine-tuned EER | TAR at FAR 0.1% |
+| --- | --- | --- | --- |
+| Consented local deployment data | Pending | Pending | Pending |
+| LFW official-pairs evaluation | Pending | Pending | Pending |
 
-## Docker
+- The default similarity threshold is a starting value. Use consented deployment data and review how the threshold affects false accepts and false rejects.
+- Head-movement liveness is a weak check. Replayed video or masks can defeat it. Pose gating uses a coarse five-landmark estimate.
+- Synthetic smoke metrics check the training and activation pipeline. They provide no estimate of real attendance accuracy. Small-data fine-tuning can degrade verification on unseen people.
+- VisiTrack targets one laptop and one server process. Docker is optional. Verification details and platform limits are in [Operations](docs/OPERATIONS.md).
+- Obtain appropriate consent and provide a practical attendance alternative where needed. Biometric attendance may be subject to privacy and employment laws, including India’s DPDP Act or the GDPR. This is not legal advice. [Privacy](PRIVACY.md)
 
-```bash
-cp .env.example .env
-docker compose up --build                 # backend (no ML stack) + postgres + redis
-docker compose --profile ml up --build     # also builds the ML-enabled backend on :8001
-```
+## Development
 
----
-
-## Limitations
-
-- No React frontend; Gradio only.
-- No encryption at rest, no rate limiting.
-- Vector search is brute-force by default; fine for small scale, not benchmarked at larger scale.
-
----
-
+Use `python -m pip install -r requirements-dev.txt -e .`, then `pytest`, `ruff check .`, and `mypy core backend`. For UI development, start the backend on port 8000, then run `npm ci` and `npm run dev` from `frontend/`. The Vite proxy forwards the API and WebSocket routes. See [Operations](docs/OPERATIONS.md) for Playwright and screenshot commands.
