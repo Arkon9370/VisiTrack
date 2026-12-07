@@ -21,6 +21,7 @@ from typing import Any
 from PIL import Image
 
 from .config import settings
+from .device import device_name
 
 logger = logging.getLogger(__name__)
 
@@ -74,9 +75,8 @@ class FaceDetector(BaseFaceDetector):
         min_face_size = min_face_size or settings.min_face_size
 
         if device is None:
-            wants_cuda = settings.device in ("auto", "cuda")
-            device = torch.device("cuda" if wants_cuda and torch.cuda.is_available() else "cpu")
-        self.device = device
+            device = torch.device(device_name(torch))
+        self.device = torch.device("cpu") if str(device) == "mps" else device
         self.image_size = image_size
 
         self.mtcnn = MTCNN(
@@ -101,7 +101,7 @@ class FaceDetector(BaseFaceDetector):
             no face was detected.
         """
         image = image.convert("RGB")
-        face_tensor = self.mtcnn(image)
+        face_tensor, _box, _prob, _landmarks = self.observe(image)
         if face_tensor is None:
             logger.debug("No face detected in the provided image.")
         return face_tensor
@@ -125,7 +125,18 @@ class FaceDetector(BaseFaceDetector):
         surfacing it). This version keeps the confidence, which the quality
         gate needs.
         """
+        face, box, probability, _landmarks = self.observe(image)
+        return face, None if box is None else [box], None if probability is None else [probability]
+
+    def observe(self, image: Image.Image):
+        """Return the largest detected face, its crop, and five landmarks."""
+        import numpy as np
+
         image = image.convert("RGB")
-        boxes, probs = self.mtcnn.detect(image)
-        face_tensor = self.mtcnn(image)
-        return face_tensor, boxes, probs
+        boxes, probs, landmarks = self.mtcnn.detect(image, landmarks=True)
+        if boxes is None:
+            return None, None, None, None
+        areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+        i = int(np.argmax(areas))
+        crop = self.mtcnn.extract(image, boxes[i:i + 1], None)
+        return crop, boxes[i].tolist(), float(probs[i]), landmarks[i]

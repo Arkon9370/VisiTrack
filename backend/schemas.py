@@ -11,6 +11,9 @@ class UserOut(BaseModel):
     slug: str
     created_at: datetime
     is_active: bool
+    consent_at: datetime | None = None
+    needs_reenrollment: bool = False
+    training_opt_in: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -34,6 +37,10 @@ class RecognitionResult(BaseModel):
     threshold: float | None = None
     model_version: str | None = None
     message: str = ""
+    quality: dict | None = None
+    count: int | None = None
+    challenge: str | None = None
+    timestamp: datetime | None = None
 
 
 class QualityReportOut(BaseModel):

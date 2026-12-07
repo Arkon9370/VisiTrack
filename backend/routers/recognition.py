@@ -1,172 +1,159 @@
 from __future__ import annotations
 
-import logging
+from typing import Annotated
 
-import numpy as np
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from core.config import settings
 
 from .. import recognition_service as rs
+from ..capture import finish_capture, new_capture, read_capture
+from ..clock import utc_now
 from ..db import get_db
-from ..models import FaceEmbeddingRecord, User
+from ..models import AdminUser, AuditLog, FaceCrop, FaceEmbeddingRecord, User
+from ..runtime import active_model, match_threshold, runtime, seal
 from ..schemas import RecognitionResult
 from ..security import require_role
 from .users import _slugify
 
-logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/v1/recognition", tags=["recognition"], dependencies=[Depends(require_role("MANAGER"))])
-
+router = APIRouter(
+    prefix="/api/v1/recognition", tags=["recognition"], dependencies=[Depends(require_role("MANAGER"))],
+)
+admin_required = Depends(require_role("ADMIN"))
 MIN_ENROLLMENT_IMAGES = 3
 
 
 def _require_ml_stack() -> None:
     if not rs.ml_stack_available():
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "ML stack (torch/facenet-pytorch) is not installed in this environment. "
-                "Install requirements-ml.txt to enable recognition endpoints."
-            ),
+        raise HTTPException(503, "Install requirements-ml.txt to enable face recognition.")
+
+
+@router.post("/enrollment-session")
+def enrollment_session(admin: AdminUser = admin_required, db: Session = Depends(get_db)) -> dict:
+    token, state = new_capture(admin.id, "enrollment")
+    return {"capture_token": token, "challenge": state.challenge if runtime(db).liveness else None}
+
+
+@router.post("/capture-preview", dependencies=[admin_required])
+def capture_preview(
+    image: UploadFile = File(...), db: Session = Depends(get_db),
+) -> dict:
+    import base64
+
+    with rs.recognition_lock:
+        vector, report, crop = rs.assess_and_embed(
+            rs.load_image(image.file.read(rs.MAX_FRAME + 1)), active_model(db), runtime(db),
         )
+    return {
+        **report, "accepted": vector is not None,
+        "preview": f"data:image/png;base64,{base64.b64encode(crop).decode('ascii')}" if crop else None,
+    }
 
 
-@router.post("/register", response_model=RecognitionResult, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_role("ADMIN"))])
-async def register(
-    display_name: str = Form(...),
+@router.post("/register", response_model=RecognitionResult, status_code=201)
+def register(
+    display_name: Annotated[str, Form(max_length=120)],
     images: list[UploadFile] = File(...),
+    consent: bool = Form(False),
+    store_crops: bool = Form(False),
+    training_opt_in: bool = Form(False),
+    user_id: str | None = Form(None),
+    capture_token: str = Form(""),
+    admin: AdminUser = admin_required,
     db: Session = Depends(get_db),
 ) -> RecognitionResult:
-    """
-    Multi-shot enrollment (replaces the Gradio 7-step wizard for API
-    clients). Each image is quality-gated; images that fail quality are
-    skipped rather than silently degrading the enrolled embedding. Requires
-    at least MIN_ENROLLMENT_IMAGES images to pass quality.
-    """
     _require_ml_stack()
-
+    if not consent or (training_opt_in and not store_crops):
+        raise HTTPException(422, "Record enrollment consent and enable crop storage before opting into training.")
+    if not MIN_ENROLLMENT_IMAGES <= len(images) <= 12:
+        raise HTTPException(422, "Provide between 3 and 12 enrollment images.")
     slug = _slugify(display_name)
-    if db.query(User).filter(User.slug == slug).first():
-        raise HTTPException(status_code=409, detail=f"User '{display_name}' already registered.")
-
-    embeddings = []
-    for upload in images:
-        raw = await upload.read()
-        try:
-            image = rs.load_image(raw)
-        except Exception:
-            continue
-        embedding, _report = rs.assess_and_embed(image)
-        if embedding is not None:
-            embeddings.append(embedding)
-
-    if len(embeddings) < MIN_ENROLLMENT_IMAGES:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Only {len(embeddings)} of {len(images)} images passed quality gating; "
-                f"need at least {MIN_ENROLLMENT_IMAGES}."
-            ),
+    if not slug:
+        raise HTTPException(422, "Enter a name containing letters or digits.")
+    with rs.recognition_lock:
+        config, model = runtime(db), active_model(db)
+        user = db.get(User, user_id) if user_id else None
+        if user_id and user is None:
+            raise HTTPException(404, "Person not found")
+        existing = db.query(User).filter_by(slug=slug).first()
+        if existing and existing.id != user_id:
+            raise HTTPException(409, "That name is already enrolled.")
+        state = read_capture(capture_token, admin.id, "enrollment") if config.liveness else None
+        accepted = []
+        for upload in images:
+            image = rs.load_image(upload.file.read(rs.MAX_FRAME + 1))
+            vector, report, crop = rs.assess_and_embed(image, model, config)
+            if vector is not None:
+                accepted.append((vector, crop))
+            if state is not None:
+                state.pose_check(report.get("pose"), settings.liveness_min_confidence)
+        if state is not None and not state.verified:
+            state.baseline = None
+            raise HTTPException(422, f"Liveness check incomplete. Follow the prompt to {state.challenge.replace('_', ' ')}.")
+        if len(accepted) < MIN_ENROLLMENT_IMAGES:
+            raise HTTPException(422, f"{len(accepted)} images passed quality checks. Capture at least 3 clear images.")
+        if user is None:
+            user = User(display_name=display_name.strip(), slug=slug)
+            db.add(user)
+            db.flush()
+        else:
+            user.embeddings.clear()
+            db.query(FaceCrop).filter_by(user_id=user.id).delete()
+        user.display_name, user.slug = display_name.strip(), slug
+        user.consent_at = utc_now()
+        user.training_opt_in = training_opt_in
+        user.needs_reenrollment = False
+        for vector, crop in accepted:
+            user.embeddings.append(FaceEmbeddingRecord(
+                vector=rs.vector_to_bytes(vector), dim=len(vector), model_version=model.name, source_image_count=1,
+            ))
+            if store_crops and crop is not None:
+                db.add(FaceCrop(user_id=user.id, image=seal(crop)))
+        db.add(AuditLog(actor=admin.username, action="reenroll" if user_id else "enroll", target=user.id,
+                        detail={"count": len(accepted), "stored_crops": store_crops, "training": training_opt_in}))
+        db.commit()
+        if state is not None:
+            finish_capture(capture_token)
+        rs.refresh_user(db, user.id, model.name)
+        return RecognitionResult(
+            status="success", user_id=user.id, display_name=user.display_name, model_version=model.name,
+            message=f"Enrolled using {len(accepted)} of {len(images)} images.", count=len(accepted),
         )
 
-    mean_emb = np.mean(np.stack(embeddings), axis=0)
-    norm = np.linalg.norm(mean_emb)
-    if norm > 0:
-        mean_emb = mean_emb / norm
 
-    user = User(display_name=display_name, slug=slug)
-    db.add(user)
-    db.flush()  # assign user.id
-
-    db.add(
-        FaceEmbeddingRecord(
-            user_id=user.id,
-            vector=rs.vector_to_bytes(mean_emb),
-            dim=mean_emb.shape[0],
-            model_version=rs.get_embedder().model_version,
-            source_image_count=len(embeddings),
+def _recognize(image: UploadFile, db: Session, user_id: str | None = None) -> RecognitionResult:
+    _require_ml_stack()
+    with rs.recognition_lock:
+        config, model = runtime(db), active_model(db)
+        if user_id and db.get(User, user_id) is None:
+            raise HTTPException(404, "Person not found")
+        threshold = match_threshold(model, config)
+        vector, report, _ = rs.assess_and_embed(
+            rs.load_image(image.file.read(rs.MAX_FRAME + 1)), model, config,
         )
-    )
-    db.commit()
-
-    return RecognitionResult(
-        status="success",
-        user_id=user.id,
-        display_name=user.display_name,
-        model_version=rs.get_embedder().model_version,
-        message=f"Registered with {len(embeddings)}/{len(images)} usable images.",
-    )
+        if vector is None:
+            return RecognitionResult(status="low_quality" if report["face_detected"] else "no_face",
+                                     quality=report, threshold=threshold)
+        hits = rs.search(db, vector, config, top_k=1, user_id=user_id)
+        if not hits or hits[0].similarity < threshold:
+            return RecognitionResult(status="unknown", threshold=threshold, quality=report,
+                                     similarity=hits[0].similarity if hits else None, model_version=model.name)
+        person = db.get(User, hits[0].identity_id)
+        if person is None:
+            return RecognitionResult(status="unknown")
+        return RecognitionResult(status="success", display_name=person.display_name, user_id=person.id,
+                                 similarity=hits[0].similarity, threshold=threshold,
+                                 model_version=model.name, quality=report)
 
 
 @router.post("/verify", response_model=RecognitionResult)
-async def verify(
-    user_id: str = Form(...),
-    image: UploadFile = File(...),
-    db: Session = Depends(get_db),
+def verify(
+    user_id: str = Form(...), image: UploadFile = File(...), db: Session = Depends(get_db),
 ) -> RecognitionResult:
-    """1:1 verification: is this image the claimed `user_id`?"""
-    _require_ml_stack()
-
-    user = db.get(User, user_id)
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    raw = await image.read()
-    pil_image = rs.load_image(raw)
-    embedding, report = rs.assess_and_embed(pil_image)
-    if embedding is None:
-        return RecognitionResult(status="low_quality" if report.get("face_detected") else "no_face",
-                                  message="Face did not pass quality gating.", threshold=settings.face_match_threshold)
-
-    record = db.query(FaceEmbeddingRecord).filter(FaceEmbeddingRecord.user_id == user_id).first()
-    if not record:
-        raise HTTPException(status_code=404, detail="No enrolled embedding for this user")
-
-    stored = rs.bytes_to_vector(record.vector)
-    similarity = float(np.dot(embedding / np.linalg.norm(embedding), stored / np.linalg.norm(stored)))
-    accepted = similarity >= settings.face_match_threshold
-
-    return RecognitionResult(
-        status="success" if accepted else "unknown",
-        user_id=user_id if accepted else None,
-        display_name=user.display_name if accepted else None,
-        similarity=similarity,
-        threshold=settings.face_match_threshold,
-        model_version=record.model_version,
-        message="Match" if accepted else f"Below threshold ({similarity:.3f} < {settings.face_match_threshold:.3f})",
-    )
+    return _recognize(image, db, user_id)
 
 
 @router.post("/identify", response_model=RecognitionResult)
-async def identify(image: UploadFile = File(...), db: Session = Depends(get_db)) -> RecognitionResult:
-    """1:N identification: who (if anyone) is this?"""
-    _require_ml_stack()
-
-    raw = await image.read()
-    pil_image = rs.load_image(raw)
-    embedding, report = rs.assess_and_embed(pil_image)
-    if embedding is None:
-        return RecognitionResult(status="low_quality" if report.get("face_detected") else "no_face",
-                                  message="Face did not pass quality gating.", threshold=settings.face_match_threshold)
-
-    matches = rs.search(db, embedding, top_k=settings.top_k)
-    if not matches or matches[0].similarity < settings.face_match_threshold:
-        best = matches[0].similarity if matches else None
-        return RecognitionResult(
-            status="unknown",
-            similarity=best,
-            threshold=settings.face_match_threshold,
-            message="No enrolled identity matched above threshold.",
-        )
-
-    best = matches[0]
-    user = db.get(User, best.identity_id)
-    return RecognitionResult(
-        status="success",
-        user_id=best.identity_id,
-        display_name=user.display_name if user else None,
-        similarity=best.similarity,
-        threshold=settings.face_match_threshold,
-        message="Match",
-    )
+def identify(image: UploadFile = File(...), db: Session = Depends(get_db)) -> RecognitionResult:
+    return _recognize(image, db)

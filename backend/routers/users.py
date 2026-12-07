@@ -5,8 +5,10 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from .. import recognition_service as rs
 from ..db import get_db
-from ..models import AdminUser, AuditLog, User
+from ..models import AdminUser, AttendanceEvent, AuditLog, AuthenticationEvent, FaceCrop, User
+from ..runtime import active_model
 from ..schemas import UserOut
 from ..security import require_role
 
@@ -38,12 +40,34 @@ def delete_user(
     db: Session = Depends(get_db),
     admin: AdminUser = Depends(require_role("ADMIN")),
 ) -> None:
-    """Deleting a user is an admin-only, audited operation (see PRIVACY.md
-    for what this does and does not remove — enrollment images on disk, if
-    any, must be cleaned up separately by an operator script)."""
-    user = db.get(User, user_id)
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    db.add(AuditLog(actor=admin.username, action="delete_user", target=user_id, detail={"display_name": user.display_name}))
-    db.delete(user)
-    db.commit()
+    with rs.recognition_lock:
+        user = db.get(User, user_id)
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        model_name = active_model(db).name
+        for table in (AttendanceEvent, AuthenticationEvent, FaceCrop):
+            db.query(table).filter_by(user_id=user_id).delete()
+        db.query(AuditLog).filter_by(target=user_id).delete()
+        db.add(AuditLog(actor=admin.username, action="delete_user"))
+        db.delete(user)
+        db.commit()
+        rs.refresh_user(db, user_id, model_name)
+
+
+@router.patch("/{user_id}", response_model=UserOut)
+def update_user(
+    user_id: str,
+    is_active: bool,
+    db: Session = Depends(get_db),
+    admin: AdminUser = Depends(require_role("ADMIN")),
+) -> User:
+    with rs.recognition_lock:
+        user = db.get(User, user_id)
+        if user is None:
+            raise HTTPException(404, "Person not found")
+        model = active_model(db)
+        user.is_active = is_active
+        db.add(AuditLog(actor=admin.username, action="activate_user" if is_active else "deactivate_user", target=user_id))
+        db.commit()
+        rs.refresh_user(db, user_id, model.name)
+        return user

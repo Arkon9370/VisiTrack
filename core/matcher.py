@@ -143,11 +143,9 @@ class FAISSIndex(EmbeddingIndex):
     def remove(self, identity_id: str) -> bool:
         if identity_id not in self._ids:
             return False
-        # Rebuild the index without the removed identity (IndexFlatIP does
-        # not support arbitrary removal efficiently).
-        keep = [i for i in self._ids if i != identity_id]
-        self._ids = keep
-        self._index = self._faiss.IndexFlatIP(self.dim)
+        position = self._ids.index(identity_id)
+        self._index.remove_ids(np.array([position], dtype=np.int64))
+        del self._ids[position]
         return True
 
     def search(self, query_embedding, top_k: int = 5) -> list[Match]:

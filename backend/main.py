@@ -19,8 +19,11 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from core.config import settings
 
-from .db import init_db
-from .routers import attendance, auth, health, recognition, users
+from .db import SessionLocal, init_db
+from .models import ModelVersion
+from .routers import admin, attendance, auth, health, kiosk, recognition, users
+from .routers import settings as settings_router
+from .runtime import BASELINE, encryption
 from .security import signing_secret
 
 logging.basicConfig(level=getattr(logging, settings.log_level.upper(), logging.INFO))
@@ -30,7 +33,13 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     signing_secret()
+    if settings.mock_ml and settings.env == "production":
+        raise RuntimeError("Mock recognition is available in development only")
+    encryption()
     init_db()
+    with SessionLocal.begin() as db:
+        if db.query(ModelVersion).filter_by(name=BASELINE).first() is None:
+            db.add(ModelVersion(name=BASELINE, checkpoint_path=settings.model_path or None))
     logger.info("VisiTrack API started (env=%s)", settings.env)
     yield
 
@@ -51,10 +60,13 @@ app.add_middleware(
 )
 
 app.include_router(health.router)
+app.include_router(admin.router)
 app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(recognition.router)
 app.include_router(attendance.router)
+app.include_router(kiosk.router)
+app.include_router(settings_router.router)
 
 
 def main() -> None:  # pragma: no cover

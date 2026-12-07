@@ -1,113 +1,185 @@
-"""
-backend/recognition_service.py
--------------------------------
-Bridges the UI-agnostic `core/` pipeline (detector, embedder, quality,
-matcher) to the SQL-backed `backend/` models. Kept as a separate module
-(rather than inline in the routers) so it's independently unit-testable and
-so the ML dependency boundary is explicit: importing this module is safe
-without torch installed; *calling* `get_embedder()` is what requires it,
-and raises a clear `RuntimeError` with install instructions if missing
-rather than an opaque ImportError deep in a request handler.
-"""
+"""Quality assessment and a process-local, versioned face gallery."""
 
 from __future__ import annotations
 
 import io
+from functools import lru_cache
+from pathlib import Path
+from threading import RLock
 
 import numpy as np
+from fastapi import HTTPException
+from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy.orm import Session
 
-from core.matcher import BruteForceIndex, Match
+from core.config import settings
+from core.matcher import EmbeddingIndex, Match, build_index
 from core.quality import FaceQualityChecker
 
-_embedder = None
-_detector = None
-_quality_checker: FaceQualityChecker | None = None
+from .models import FaceEmbeddingRecord, ModelVersion, User
+from .runtime import RuntimeSettings, active_model, seal, unseal
+
+recognition_lock = RLock()
+MAX_FRAME = 4 * 1024 * 1024
+_index: EmbeddingIndex | None = None
+_index_key: tuple[str, int] | None = None
+_owners: dict[str, str] = {}
 
 
+@lru_cache(maxsize=1)
 def ml_stack_available() -> bool:
+    if settings.mock_ml:
+        return True
     try:
         import facenet_pytorch  # noqa: F401
-        import torch  # noqa: F401
 
         return True
-    except ImportError:
+    except (ImportError, OSError, RuntimeError):
         return False
 
 
+@lru_cache(maxsize=1)
 def get_detector():
-    global _detector
-    if _detector is None:
-        from core.detector import FaceDetector
+    from core.detector import FaceDetector
 
-        _detector = FaceDetector()
-    return _detector
+    return FaceDetector()
 
 
-def get_embedder():
-    global _embedder
-    if _embedder is None:
-        from core.embedder import FaceEmbedder
+@lru_cache(maxsize=2)
+def _embedder(version: str, checkpoint: str | None):
+    from core.embedder import FaceEmbedder
 
-        _embedder = FaceEmbedder(detector=get_detector())
-    return _embedder
-
-
-def get_quality_checker() -> FaceQualityChecker:
-    global _quality_checker
-    if _quality_checker is None:
-        _quality_checker = FaceQualityChecker()
-    return _quality_checker
+    try:
+        return FaceEmbedder(weights_path=Path(checkpoint) if checkpoint else None, detector=get_detector())
+    except (ImportError, OSError, RuntimeError) as exc:
+        raise HTTPException(503, "Model unavailable. Check the ML installation and model weights in System.") from exc
 
 
 def vector_to_bytes(vec: np.ndarray) -> bytes:
-    return np.asarray(vec, dtype=np.float32).tobytes()
+    return seal(np.asarray(vec, dtype="<f4").tobytes())
 
 
-def bytes_to_vector(b: bytes) -> np.ndarray:
-    return np.frombuffer(b, dtype=np.float32)
+def bytes_to_vector(payload: bytes) -> np.ndarray:
+    return np.frombuffer(unseal(payload), dtype="<f4")
 
 
-def load_image(raw_bytes: bytes):
-    from PIL import Image
-
-    return Image.open(io.BytesIO(raw_bytes)).convert("RGB")
-
-
-def assess_and_embed(image) -> tuple[np.ndarray | None, dict]:
-    """
-    Run detection -> quality gate -> embedding for a single image.
-    Returns (embedding_or_None, quality_report_dict).
-    """
-    detector = get_detector()
-    embedder = get_embedder()
-    checker = get_quality_checker()
-
-    face_tensor, boxes, probs = detector.detect_with_box(image)
-    box = boxes[0].tolist() if boxes is not None and len(boxes) else None
-    prob = float(probs[0]) if probs is not None and len(probs) else None
-
-    report = checker.assess(image, box=box, detection_confidence=prob)
-    if not report.quality_passed or face_tensor is None:
-        return None, report.to_dict()
-
-    embedding = embedder.embed_tensor(face_tensor)
-    return embedding.numpy(), report.to_dict()
+def load_image(raw: bytes) -> Image.Image:
+    if len(raw) > MAX_FRAME:
+        raise HTTPException(413, "Use a JPEG or PNG smaller than 4 MiB")
+    try:
+        with Image.open(io.BytesIO(raw)) as image:
+            if image.width * image.height > 16_000_000:
+                raise HTTPException(413, "Use an image below 16 megapixels")
+            return ImageOps.exif_transpose(image).convert("RGB")
+    except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
+        raise HTTPException(422, "Upload a readable JPEG or PNG") from exc
 
 
-def build_index_from_db(db: Session) -> BruteForceIndex:
-    """Rebuild the in-memory search index from the `face_embeddings` table.
-    Fine for the gallery sizes this targets; a high-QPS deployment would
-    instead maintain the index incrementally (add()/remove() on write) —
-    see ROADMAP.md."""
-    from .models import FaceEmbeddingRecord
-
-    index = BruteForceIndex(dim=512)
-    for rec in db.query(FaceEmbeddingRecord).all():
-        index.add(rec.user_id, bytes_to_vector(rec.vector))
-    return index
+def crop_bytes(crop) -> bytes:
+    if not isinstance(crop, Image.Image):
+        values = crop.detach().cpu().numpy().transpose(1, 2, 0)
+        crop = Image.fromarray(np.clip(np.rint(values * 128 + 127.5), 0, 255).astype(np.uint8))
+    stream = io.BytesIO()
+    crop.save(stream, format="PNG")
+    return stream.getvalue()
 
 
-def search(db: Session, query_embedding: np.ndarray, top_k: int = 5) -> list[Match]:
-    index = build_index_from_db(db)
-    return index.search(query_embedding, top_k=top_k)
+def embed_crop(crop, model: ModelVersion) -> np.ndarray:
+    if settings.mock_ml:
+        thumbnail = np.asarray(crop.resize((8, 8)), dtype=np.float32).reshape(-1) / 255
+        vec = np.zeros(model.embedding_dim, dtype=np.float32)
+        vec[:192] = thumbnail
+        vec[192] = 1
+    else:
+        embedder = _embedder(model.name, model.checkpoint_path)
+        if isinstance(crop, Image.Image):
+            values = (np.asarray(crop, dtype=np.float32).transpose(2, 0, 1) - 127.5) / 128
+            crop = embedder._torch.from_numpy(values)
+        vec = np.asarray(embedder.embed_tensor(crop), dtype=np.float32)
+    return vec / np.linalg.norm(vec)
+
+
+def assess_and_embed(
+    image: Image.Image, model: ModelVersion, config: RuntimeSettings,
+) -> tuple[np.ndarray | None, dict, bytes | None]:
+    if not ml_stack_available():
+        raise HTTPException(503, "Install the ML requirements and prepare the model from System.")
+    if settings.mock_ml:
+        width, height = image.size
+        crop = image.resize((160, 160))
+        box, probability, landmarks = [0, 0, width, height], 1.0, None
+    else:
+        try:
+            crop, box, probability, landmarks = get_detector().observe(image)
+        except (ImportError, OSError, RuntimeError) as exc:
+            raise HTTPException(503, "Face detector unavailable. Check the ML installation in System.") from exc
+    checker = FaceQualityChecker(
+        min_blur_score=config.min_blur, min_brightness=config.min_brightness,
+        max_brightness=config.max_brightness, min_face_size_ratio=config.min_face_ratio,
+        max_abs_yaw=config.max_yaw,
+    )
+    report = checker.assess(image, box=box, detection_confidence=probability, landmarks=landmarks)
+    result = {**report.to_dict(), "box": box, "frame_size": list(image.size)}
+    if crop is None or not report.quality_passed:
+        return None, result, None
+    return embed_crop(crop, model), result, crop_bytes(crop)
+
+
+def refresh_user(db: Session, user_id: str, model_name: str) -> None:
+    with recognition_lock:
+        if _index is None or _index_key is None or _index_key[0] != model_name:
+            return
+        for key in [key for key, owner in _owners.items() if owner == user_id]:
+            _index.remove(key)
+            _owners.pop(key)
+        person = db.get(User, user_id)
+        if person and person.is_active and not person.needs_reenrollment:
+            for record in person.embeddings:
+                if record.model_version == model_name:
+                    _index.add(record.id, bytes_to_vector(record.vector))
+                    _owners[record.id] = person.id
+
+
+def search(
+    db: Session, query: np.ndarray, config: RuntimeSettings, top_k: int = 5,
+    user_id: str | None = None,
+) -> list[Match]:
+    global _index, _index_key
+    with recognition_lock:
+        model = active_model(db)
+        key = (model.name, model.embedding_dim)
+        if _index is None or _index_key != key:
+            index = build_index(settings.index_backend, model.embedding_dim)
+            _owners.clear()
+            records = db.query(FaceEmbeddingRecord).join(User).filter(
+                FaceEmbeddingRecord.model_version == model.name,
+                User.is_active.is_(True), User.needs_reenrollment.is_(False),
+            )
+            for record in records:
+                index.add(record.id, bytes_to_vector(record.vector))
+                _owners[record.id] = record.user_id
+            _index, _index_key = index, key
+        groups: dict[str, list[float]] = {}
+        if len(_index) == 0:
+            return []
+        if config.score_strategy == "mean":
+            records = db.query(FaceEmbeddingRecord).filter(
+                FaceEmbeddingRecord.id.in_(_owners),
+            )
+            vectors: dict[str, list[np.ndarray]] = {}
+            for record in records:
+                if user_id is None or user_id == record.user_id:
+                    vectors.setdefault(record.user_id, []).append(bytes_to_vector(record.vector))
+            for owner, prototypes in vectors.items():
+                center = np.mean(prototypes, axis=0)
+                norm = np.linalg.norm(center)
+                if norm:
+                    groups[owner] = [float(np.dot(query, center / norm))]
+        else:
+            for hit in _index.search(query, top_k=len(_index)):
+                owner = _owners[hit.identity_id]
+                if user_id is None or user_id == owner:
+                    groups.setdefault(owner, []).append(hit.similarity)
+        count = config.score_top_k if config.score_strategy == "top_k" else 1
+        results = [Match(owner, float(np.mean(scores[:count]))) for owner, scores in groups.items()]
+        return sorted(results, key=lambda item: -item.similarity)[:top_k]

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from datetime import time
 from pathlib import Path
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
@@ -100,6 +101,10 @@ class Settings:
     temporal_vote_window: int = field(default_factory=lambda: _env_int("TEMPORAL_VOTE_WINDOW", 5))
     attendance_cooldown_seconds: int = field(default_factory=lambda: _env_int("ATTENDANCE_COOLDOWN_SECONDS", 60))
 
+    work_start: time = field(default_factory=lambda: time.fromisoformat(_env_str("WORK_START", "09:00")))
+    work_end: time = field(default_factory=lambda: time.fromisoformat(_env_str("WORK_END", "17:00")))
+    encryption_key: str = field(default_factory=lambda: _env_str("VISITRACK_ENCRYPTION_KEY", ""), repr=False)
+    encryption_key_file: str = field(default_factory=lambda: _env_str("VISITRACK_ENCRYPTION_KEY_FILE", ""))
     timezone: str = field(default_factory=lambda: _env_str("VISITRACK_TIMEZONE", ""))
     cors_origins: tuple[str, ...] = field(default_factory=lambda: tuple(
         origin.strip() for origin in _env_str("CORS_ORIGINS", "").split(",") if origin.strip()

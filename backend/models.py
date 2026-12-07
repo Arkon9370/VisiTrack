@@ -36,6 +36,7 @@ from sqlalchemy import (
     ForeignKey,
     LargeBinary,
     String,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -57,6 +58,10 @@ class User(Base):
     slug: Mapped[str] = mapped_column(String, unique=True, index=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    consent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    training_opt_in: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    needs_reenrollment: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     embeddings: Mapped[list[FaceEmbeddingRecord]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
@@ -143,6 +148,23 @@ class ModelVersion(Base):
     checkpoint_path: Mapped[str] = mapped_column(String, nullable=True)
     embedding_dim: Mapped[int] = mapped_column(default=512)
     threshold: Mapped[float] = mapped_column(Float, nullable=True)
+    metrics: Mapped[dict | None] = mapped_column(JSON)
     training_dataset: Mapped[str] = mapped_column(String, nullable=True)
     git_commit: Mapped[str] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
+
+
+class AppState(Base):
+    __tablename__ = "app_state"
+
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class FaceCrop(Base):
+    __tablename__ = "face_crops"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    image: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)

@@ -11,8 +11,9 @@ no code changes needed, SQLAlchemy + Alembic work against both.
 from __future__ import annotations
 
 from collections.abc import Generator
+from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from core.config import settings
@@ -35,8 +36,21 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def init_db() -> None:
-    """Create tables if they don't exist. A real deployment should use
-    Alembic migrations (see backend/alembic/) instead of this for anything
-    past local development, so schema changes are tracked and reversible."""
+    from alembic import command
+    from alembic.config import Config
+
+    from . import models  # noqa: F401
+
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    Base.metadata.create_all(bind=engine)
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(__file__).with_name("migrations")))
+    with engine.begin() as connection:
+        cfg.attributes["connection"] = connection
+        tables = set(inspect(connection).get_table_names())
+        original = {"users", "face_embeddings", "attendance_events", "authentication_events",
+                    "admin_users", "audit_logs", "model_versions"}
+        if "alembic_version" not in tables and tables & original:
+            if not original <= tables:
+                raise RuntimeError("The existing ledger schema is incomplete. Restore a working database.")
+            command.stamp(cfg, "001")
+        command.upgrade(cfg, "head")

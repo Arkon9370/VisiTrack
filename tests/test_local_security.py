@@ -17,7 +17,7 @@ def test_report_calendar_days(client, admin_headers, monkeypatch, zone, day, sta
     from backend.models import AttendanceEvent, User
     from backend.routers import attendance
 
-    monkeypatch.setattr(attendance, "local_zone", lambda: ZoneInfo(zone))
+    monkeypatch.setattr(attendance, "local_zone", lambda _override: ZoneInfo(zone))
     with SessionLocal.begin() as db:
         person = User(display_name="Example", slug="EXAMPLE")
         db.add(person)
@@ -45,3 +45,61 @@ def test_admin_routes_and_first_run(client):
     for _ in range(5):
         assert client.post("/api/v1/auth/admin/login", json={**credentials, "password": "wrong"}).status_code == 401
     assert client.post("/api/v1/auth/admin/login", json=credentials).status_code == 429
+
+
+def test_mock_kiosk_enrollment_report_and_erase(temp_data_dir, monkeypatch, request):
+    import io
+
+    import numpy as np
+    from cryptography.fernet import Fernet
+    from PIL import Image
+
+    monkeypatch.setenv("VISITRACK_MOCK_ML", "1")
+    monkeypatch.setenv("VISITRACK_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("TEMPORAL_VOTE_WINDOW", "2")
+    client = request.getfixturevalue("client")
+    headers = request.getfixturevalue("admin_headers")
+    from backend.db import SessionLocal
+    from backend.models import FaceCrop, FaceEmbeddingRecord
+    from backend.routers import kiosk
+    from backend.runtime import unseal
+
+    ticks = iter(range(10, 40))
+    monkeypatch.setattr(kiosk, "monotonic", lambda: next(ticks))
+    picture = io.BytesIO()
+    Image.fromarray(np.random.default_rng(5).integers(30, 220, (160, 160, 3), dtype=np.uint8)).save(
+        picture, format="PNG",
+    )
+    image = ("frame.png", picture.getvalue(), "image/png")
+    enrollment = client.post(
+        "/api/v1/recognition/register", headers=headers,
+        data={"display_name": "Camera Test", "consent": "true", "store_crops": "true"},
+        files=[("images", image)] * 3,
+    )
+    assert enrollment.status_code == 201, enrollment.text
+    user = enrollment.json()["user_id"]
+    with SessionLocal() as db:
+        vectors = db.query(FaceEmbeddingRecord).all()
+        assert len(vectors) == 3
+        assert all(record.vector.startswith(b"VT1\0") and len(unseal(record.vector)) == 2048 for record in vectors)
+        crop = db.query(FaceCrop).first()
+        assert crop.image.startswith(b"VT1\0")
+        assert unseal(crop.image).startswith(b"\x89PNG")
+    for action in ("check-in", "check-out"):
+        token = client.post(f"/api/v1/kiosk/session/{action}").json()["token"]
+        with client.websocket_connect(f"/api/v1/kiosk/stream/{action}/{token}",
+                                      headers={"origin": "http://testserver"}) as socket:
+            socket.send_bytes(image[1])
+            assert socket.receive_json()["status"] == "verifying"
+            socket.send_bytes(image[1])
+            assert socket.receive_json()["status"] == "success"
+    report = client.get("/api/v1/admin/reports?format=csv", headers=headers)
+    assert report.status_code == 200
+    assert "Camera Test,LOGIN" in report.text
+    assert "Camera Test,LOGOUT" in report.text
+    assert client.get("/api/v1/admin/reports?format=xlsx", headers=headers).content.startswith(b"PK")
+    assert client.get("/api/v1/admin/dashboard", headers=headers).json()["present"] == 1
+    assert client.delete(f"/api/v1/users/{user}", headers=headers).status_code == 204
+    with SessionLocal() as db:
+        assert db.query(FaceCrop).count() == 0
+        assert db.query(FaceEmbeddingRecord).count() == 0

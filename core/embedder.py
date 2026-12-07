@@ -16,6 +16,7 @@ from PIL import Image
 
 from .config import settings
 from .detector import BaseFaceDetector, FaceDetector
+from .device import device_name
 
 logger = logging.getLogger(__name__)
 
@@ -69,21 +70,15 @@ class FaceEmbedder(BaseFaceEmbedder):
         self._torch = torch
 
         if device is None:
-            wants_cuda = settings.device in ("auto", "cuda")
-            device = torch.device("cuda" if wants_cuda and torch.cuda.is_available() else "cpu")
+            device = torch.device(device_name(torch))
         self.device = device
 
-        self.model = InceptionResnetV1(pretrained="vggface2").to(self.device)
-
-        weights_path = weights_path or (Path(settings.model_path) if settings.model_path else None)
+        self.model = InceptionResnetV1(pretrained=None if weights_path else "vggface2").to(self.device)
         self.loaded_weights_path: str | None = None
-        if weights_path and Path(weights_path).exists():
-            state = torch.load(weights_path, map_location=self.device)
-            self.model.load_state_dict(state)
+        if weights_path:
+            state = torch.load(weights_path, map_location=self.device, weights_only=True)
+            self.model.load_state_dict({key: value for key, value in state.items() if not key.startswith("logits.")})
             self.loaded_weights_path = str(weights_path)
-            logger.info("Loaded fine-tuned weights from %s", weights_path)
-        else:
-            logger.info("Using off-the-shelf VGGFace2-pretrained weights (no fine-tuned checkpoint found)")
 
         self.model.eval()
         self.detector = detector or FaceDetector(device=self.device)
