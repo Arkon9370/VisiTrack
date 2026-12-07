@@ -44,7 +44,7 @@ def upgrade():
             sa.Column("needs_reenrollment", sa.Boolean(), server_default=sa.false(), nullable=False)
         )
 
-    # ### end Alembic commands ###
+    op.execute(sa.text("UPDATE users SET needs_reenrollment = true WHERE consent_at IS NULL"))
 
 
 def downgrade():

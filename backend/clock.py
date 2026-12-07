@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import DateTime
 from sqlalchemy.engine import Dialect
 from sqlalchemy.types import TypeDecorator
-from tzlocal import get_localzone
+from tzlocal import get_localzone_name
 
 from core.config import settings
 
@@ -18,9 +18,12 @@ def local_zone(override: str | None = None) -> ZoneInfo:
     if name:
         return ZoneInfo(name)
     try:
-        return get_localzone()
+        detected = get_localzone_name()
+        if detected:
+            return ZoneInfo(detected)
     except (ZoneInfoNotFoundError, OSError, ValueError):
-        return ZoneInfo("Asia/Kolkata")
+        pass
+    return ZoneInfo("Asia/Kolkata")
 
 
 def day_bounds(day: date, zone: ZoneInfo) -> tuple[datetime, datetime]:

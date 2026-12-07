@@ -23,7 +23,8 @@ def pair_scores(labels: list[str], vectors: list[np.ndarray]) -> tuple[list[floa
     matrix = np.stack(vectors)
     matrix /= np.linalg.norm(matrix, axis=1, keepdims=True).clip(1e-10)
     ids = np.asarray(labels)
-    genuine, impostor = [], []
+    genuine: list[float] = []
+    impostor: list[float] = []
     for i in range(len(labels) - 1):
         same = ids[i + 1:] == ids[i]
         scores = np.clip(matrix[i + 1:] @ matrix[i], -1, 1)
@@ -45,7 +46,8 @@ def gallery_scores(
             center = samples.mean(axis=0, keepdims=True)
             samples = center / np.linalg.norm(center, axis=1, keepdims=True).clip(1e-10)
         galleries[label] = samples
-    genuine, impostor = [], []
+    genuine: list[float] = []
+    impostor: list[float] = []
     for label, values in groups.items():
         for probe in values[1::2]:
             for identity, samples in galleries.items():
@@ -64,8 +66,12 @@ def lfw_scores(path: Path, embeddings: dict[str, np.ndarray]) -> tuple[list[floa
     folds, pairs_per_class = map(int, header)
     if folds != 10 or pairs_per_class != 300 or len(lines) != folds * pairs_per_class * 2:
         raise ValueError("The official LFW pairs file should contain 10 folds of 600 pairs")
-    genuine, impostor, counts = [], [], []
+    genuine: list[float] = []
+    impostor: list[float] = []
+    counts: list[int] = []
+    fold_scores: list[tuple[list[float], list[float]]] = []
     for fold in range(folds):
+        first_genuine, first_impostor = len(genuine), len(impostor)
         available = 0
         for line in lines[fold * pairs_per_class * 2:(fold + 1) * pairs_per_class * 2]:
             row = line.split()
@@ -84,7 +90,22 @@ def lfw_scores(path: Path, embeddings: dict[str, np.ndarray]) -> tuple[list[floa
                 scores.append(float(np.clip(np.dot(a, b), -1, 1)))
                 available += 1
         counts.append(available)
-    return genuine, impostor, {"fold_pair_counts": counts, "expected_pairs": len(lines), "pooled_roc": True}
+        fold_scores.append((genuine[first_genuine:], impostor[first_impostor:]))
+    details: dict = {"fold_pair_counts": counts, "expected_pairs": len(lines), "pooled_roc": True}
+    if all(count == pairs_per_class * 2 for count in counts):
+        accuracies = []
+        for holdout, (test_genuine, test_impostor) in enumerate(fold_scores):
+            train_genuine = np.asarray([s for i, (pos, _) in enumerate(fold_scores) if i != holdout for s in pos])
+            train_impostor = np.asarray([s for i, (_, neg) in enumerate(fold_scores) if i != holdout for s in neg])
+            score = calibrate(train_genuine, train_impostor)
+            index = int(np.argmin(np.asarray(score.far) + np.asarray(score.frr)))
+            threshold = score.thresholds[index]
+            accuracy = (np.sum(np.asarray(test_genuine) >= threshold)
+                        + np.sum(np.asarray(test_impostor) < threshold)) / (2 * pairs_per_class)
+            accuracies.append(float(accuracy))
+        details["cross_validated_accuracy"] = float(np.mean(accuracies))
+        details["cross_validated_fold_accuracies"] = accuracies
+    return genuine, impostor, details
 
 
 def issue_metrics(labels: list[str], vectors: list[np.ndarray], protocol: str) -> dict:

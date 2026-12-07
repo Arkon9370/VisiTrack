@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import AdminUser, AppState, AuditLog
+from ..retention import prune
 from ..runtime import RuntimeSettings, encryption, runtime
 from ..security import require_role
 
@@ -27,4 +28,5 @@ def update_settings(
     db.merge(AppState(key="settings", value=value))
     db.add(AuditLog(actor=admin.username, action="update_settings", detail=value))
     db.commit()
+    prune()
     return config

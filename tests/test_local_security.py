@@ -31,6 +31,9 @@ def test_report_calendar_days(client, admin_headers, monkeypatch, zone, day, sta
     )
     assert response.status_code == 200
     assert [datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")) for row in response.json()] == [start]
+    monkeypatch.setattr(attendance, "utc_now", lambda: start)
+    today = client.get("/api/v1/attendance/today", headers=admin_headers)
+    assert today.json() == response.json()
 
 
 def test_admin_routes_and_first_run(client):
@@ -103,3 +106,61 @@ def test_mock_kiosk_enrollment_report_and_erase(temp_data_dir, monkeypatch, requ
     with SessionLocal() as db:
         assert db.query(FaceCrop).count() == 0
         assert db.query(FaceEmbeddingRecord).count() == 0
+
+
+def test_system_zone_falls_back_to_india(client, monkeypatch):
+    from backend import clock
+
+    monkeypatch.setattr(clock, "get_localzone_name", lambda: None)
+    assert clock.local_zone().key == "Asia/Kolkata"
+
+
+def test_liveness_required_for_enrollment_and_kiosk(temp_data_dir, monkeypatch, request):
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    monkeypatch.setenv("VISITRACK_MOCK_ML", "1")
+    monkeypatch.setenv("LIVENESS_ENABLED", "1")
+    monkeypatch.setenv("TEMPORAL_VOTE_WINDOW", "2")
+    client = request.getfixturevalue("client")
+    headers = request.getfixturevalue("admin_headers")
+    from backend import capture, recognition_service
+    from backend.routers import kiosk
+
+    monkeypatch.setattr(capture, "choice", lambda choices: "turn_left")
+    clock = iter(range(10, 40))
+    monkeypatch.setattr(kiosk, "monotonic", lambda: next(clock))
+
+    def frame(yaw_key):
+        image = io.BytesIO()
+        Image.new("RGB", (50, 50), (yaw_key, 0, 0)).save(image, "PNG")
+        return ("frame.png", image.getvalue(), "image/png")
+
+    def assess(image, model, config):
+        score = np.zeros(512, dtype=np.float32)
+        score[0] = 1
+        return score, {
+            "face_detected": True, "pose": {"yaw": -float(image.getpixel((0, 0))[0]), "pitch": 0, "roll": 0},
+            "reasons": [],
+        }, None
+
+    monkeypatch.setattr(recognition_service, "assess_and_embed", assess)
+    session = client.post("/api/v1/recognition/enrollment-session", headers=headers).json()
+    assert session["challenge"] == "turn_left"
+    data = {"display_name": "Live subject", "consent": True, "capture_token": session["capture_token"]}
+    front, turned = frame(0), frame(20)
+    denied = client.post("/api/v1/recognition/register", headers=headers, data=data,
+                         files=[("images", front)] * 3)
+    assert denied.status_code == 422
+    approved = client.post("/api/v1/recognition/register", headers=headers, data=data,
+                           files=[("images", item) for item in (front, turned, front)])
+    assert approved.status_code == 201, approved.text
+    token = client.post("/api/v1/kiosk/session/check-in").json()["token"]
+    with client.websocket_connect(f"/api/v1/kiosk/stream/check-in/{token}",
+                                  headers={"origin": "http://testserver"}) as socket:
+        socket.send_bytes(front[1])
+        assert socket.receive_json()["status"] == "liveness_required"
+        socket.send_bytes(turned[1])
+        assert socket.receive_json()["status"] == "success"

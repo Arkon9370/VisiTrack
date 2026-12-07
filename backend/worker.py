@@ -12,6 +12,8 @@ import traceback
 from pathlib import Path
 from time import monotonic, sleep
 
+from filelock import FileLock
+
 from core.config import settings
 from training.data import dataset_root, folder_items, import_items, preprocess, summary, write_json, zip_items
 from training.train import RunConfig, run
@@ -30,6 +32,8 @@ class Cancelled(Exception):
 def dispatch(job_id: str, attempt: str) -> int:
     directory = job_dir(job_id)
     result = directory / f"result-{attempt}.json"
+    staged = directory / f"vectors-{attempt}.bin"
+    succeeded = False
 
     def check() -> None:
         with SessionLocal() as db:
@@ -80,7 +84,7 @@ def dispatch(job_id: str, attempt: str) -> int:
             payload = import_dataset(job, directory, check)
         elif job.kind == "promote":
             with SessionLocal() as db:
-                payload = stage_promotion(db, params["model"], directory / f"vectors-{attempt}.bin",
+                payload = stage_promotion(db, params["model"], staged,
                                           emit, params["override"])
         elif job.kind == "evaluate":
             with SessionLocal() as db:
@@ -97,6 +101,7 @@ def dispatch(job_id: str, attempt: str) -> int:
         check()
         write_json(result, payload)
         print("Job finished", flush=True)
+        succeeded = True
         return 0
     except Cancelled:
         print("Job stopped", flush=True)
@@ -106,6 +111,8 @@ def dispatch(job_id: str, attempt: str) -> int:
         write_json(result, {"error": str(exc)})
         return 1
     finally:
+        if not succeeded:
+            staged.unlink(missing_ok=True)
         for filename in ("incoming.zip", "incoming-pairs.txt"):
             (directory / filename).unlink(missing_ok=True)
         if (directory / "download").is_dir():
@@ -177,4 +184,5 @@ if __name__ == "__main__":
     parser.add_argument("id")
     parser.add_argument("attempt")
     args = parser.parse_args()
-    raise SystemExit(dispatch(args.id, args.attempt))
+    with FileLock(job_dir(args.id) / ".worker.lock", timeout=45):
+        raise SystemExit(dispatch(args.id, args.attempt))

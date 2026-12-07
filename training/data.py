@@ -105,7 +105,8 @@ def import_items(
         temp = Path(staging) / "dataset"
         (temp / "raw").mkdir(parents=True)
         (temp / "aligned").mkdir()
-        samples, invalid = [], 0
+        samples: list[dict] = []
+        invalid = 0
         for identity, filename, raw, origin in items:
             try:
                 image_bytes(raw)
@@ -187,6 +188,7 @@ def preprocess(
         target = root / aligned
         row.pop("aligned", None)
         row.pop("rejected", None)
+        aligned_data: bytes | None
         if target.exists():
             aligned_data = unseal(target.read_bytes())
         else:

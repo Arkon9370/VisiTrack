@@ -1,9 +1,6 @@
 # Personal Markdowns
 INFO.md
-ARCHITECTURE.md
-PRIVACY.md
 ROADMAP.md
-SECURITY.md
 
 # Python
 __pycache__/
@@ -55,3 +52,9 @@ frontend/playwright-report/
 frontend/test-results/
 frontend/.e2e/
 .npm-cache-visitrack/
+*.db
+*.sqlite
+*.sqlite3
+*.key
+*.pem
+*.zip

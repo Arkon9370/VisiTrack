@@ -59,3 +59,12 @@ def test_calibrate_raises_on_empty_scores():
 def test_calibrate_unsupported_target_raises():
     with pytest.raises(ValueError):
         calibrate(np.array([0.9]), np.array([0.1]), target="not_a_real_target")
+
+
+def test_tied_scores_and_far_operating_point():
+    positive = np.array([0.2, 0.8, 0.8], dtype=np.float32)
+    negative = np.array([0.2, 0.6, 0.8], dtype=np.float32)
+    assert compute_roc_auc(positive, negative) == pytest.approx(0.611111111)
+    chosen = calibrate(positive, negative, target="far", target_far=0).to_dict()
+    assert chosen["operating_far"] == 0
+    assert chosen["operating_frr"] == 1

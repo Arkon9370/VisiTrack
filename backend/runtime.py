@@ -68,7 +68,12 @@ def active_model(db: Session) -> ModelVersion:
 def match_threshold(model: ModelVersion, config: RuntimeSettings) -> float:
     if config.threshold is not None:
         return config.threshold
-    return model.threshold if model.threshold is not None else settings.face_match_threshold
+    calibration = (model.metrics or {}).get("calibration", {})
+    applicable = (
+        calibration.get("strategy", config.score_strategy) == config.score_strategy
+        and (config.score_strategy != "top_k" or calibration.get("top_k", config.score_top_k) == config.score_top_k)
+    )
+    return model.threshold if model.threshold is not None and applicable else settings.face_match_threshold
 
 
 @lru_cache(maxsize=1)

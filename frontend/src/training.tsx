@@ -175,6 +175,7 @@ function TrainingForm({ datasets, system, onJob }: { datasets: Dataset[]; system
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const fields = presets[preset]
+  const synthetic = preset === 'smoke' && Boolean(system?.mock)
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
@@ -184,8 +185,8 @@ function TrainingForm({ datasets, system, onJob }: { datasets: Dataset[]; system
     setError(''); setBusy(true)
     try {
       onJob(await send<Job>('/jobs/train', {
-        name: form.get('name') || 'Fine-tuning run', dataset: preset === 'smoke' ? null : form.get('dataset'),
-        config: { ...config, smoke: preset === 'smoke', loss: form.get('loss'), augmentation: form.has('augmentation'),
+        name: form.get('name') || 'Fine-tuning run', dataset: synthetic ? null : form.get('dataset'),
+        config: { ...config, smoke: synthetic, loss: form.get('loss'), augmentation: form.has('augmentation'),
           mixed_precision: form.has('mixed_precision') },
       }))
     } catch (err) { setError((err as Error).message) }
@@ -197,9 +198,9 @@ function TrainingForm({ datasets, system, onJob }: { datasets: Dataset[]; system
     <label className="field">Run name<input name="name" placeholder="Fine-tuning run" maxLength={120} /></label>
     <label className="field">Preset<select value={preset} onChange={(event) => setPreset(event.target.value as Preset)}>
       <option value="small">Small-data fine-tune</option><option value="full">Full fine-tune</option>
-      {system?.mock && <option value="smoke">Quick smoke test</option>}
+      <option value="smoke">{system?.mock ? 'Quick smoke test' : 'Quick training check'}</option>
     </select></label>
-    {preset !== 'smoke' && <label className="field">Training dataset<select name="dataset" required defaultValue="">
+    {!synthetic && <label className="field">Training dataset<select name="dataset" required defaultValue="">
       <option value="" disabled>Choose a preprocessed dataset</option>
       {datasets.filter((data) => data.preprocessed && data.purpose === 'training' && data.split).map((data) =>
         <option key={data.id} value={data.id}>{data.name}</option>)}

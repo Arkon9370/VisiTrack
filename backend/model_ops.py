@@ -31,7 +31,7 @@ def stage_promotion(
         raise ValueError("The model did not beat baseline. Acknowledge the override before promotion.")
     users, crops = _gallery_snapshot(db)
     vectors: dict[str, list[list[float]]] = {}
-    by_user = {user_id: [] for user_id in users}
+    by_user: dict[str, list[FaceCrop]] = {user_id: [] for user_id in users}
     for crop in crops:
         by_user[crop.user_id].append(crop)
     for number, (user, images) in enumerate(by_user.items(), 1):
@@ -106,7 +106,11 @@ def evaluate(
             split_path = root / "splits.json"
             if not split_path.is_file():
                 raise ValueError("A test identity split is required. Add images and preprocess again.")
-            test = set(json.loads(split_path.read_text())["test"])
+            run_manifest = Path(models[1].checkpoint_path or "").parent / "run_config.json"
+            if models[1].training_dataset == datasets["hash"] and run_manifest.is_file():
+                test = set(json.loads(run_manifest.read_text())["split"]["test"])
+            else:
+                test = set(json.loads(split_path.read_text())["test"])
         else:
             test = set()
         for row in datasets["samples"]:
@@ -127,7 +131,7 @@ def evaluate(
             embeddings.append(vector)
             if i % 20 == 0:
                 emit({"progress": (index + i / len(rows)) / 2})
-        details = {}
+        details: dict = {}
         if root and protocol.startswith("LFW"):
             genuine, impostor, details = lfw_scores(root / "pairs.txt", dict(zip(keys, embeddings, strict=True)))
         else:
@@ -136,5 +140,5 @@ def evaluate(
         return {**fit_scores(genuine, impostor, target, far), **details}
 
     results = [scores(model, i) for i, model in enumerate(models)]
-    return {"protocol": protocol, "baseline": results[0], "candidate": results[1], "strategy": strategy,
+    return {"protocol": protocol, "baseline": results[0], "candidate": results[1], "strategy": strategy, "top_k": top_k,
             "synthetic": bool(datasets and datasets.get("mock_aligned")), "target": target, "target_far": far}

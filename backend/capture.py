@@ -1,7 +1,7 @@
 """Short-lived state for kiosk sessions and server-issued pose challenges."""
 
 from dataclasses import dataclass
-from secrets import token_urlsafe
+from secrets import choice, token_urlsafe
 from time import monotonic
 
 from fastapi import HTTPException
@@ -27,6 +27,7 @@ class Capture:
     last_frame: float = 0
     model_name: str | None = None
     verified: bool = False
+    challenge_since: float = 0
 
     def pose_check(self, pose: dict | None, confidence: float) -> bool:
         if self.verified:
@@ -42,10 +43,10 @@ class Capture:
     def vote(self, identity: str | None) -> int:
         if identity is None:
             self.latest_user, self.frames = None, 0
-            self.baseline, self.verified = None, False
+            self.baseline, self.verified, self.challenge_since = None, False, 0
         elif identity != self.latest_user:
             if self.latest_user is not None:
-                self.baseline, self.verified = None, False
+                self.baseline, self.verified, self.challenge_since = None, False, 0
             self.latest_user, self.frames = identity, 1
         else:
             self.frames += 1
@@ -60,7 +61,7 @@ def new_capture(peer: str, purpose: str) -> tuple[str, Capture]:
         if len(_sessions) >= 1024:
             raise HTTPException(429, "Too many capture sessions. Try again shortly.")
         token = token_urlsafe(24)
-        state = Capture(peer, purpose, now + 90, _liveness.new_challenge())
+        state = Capture(peer, purpose, now + (240 if purpose == "enrollment" else 90), choice(("turn_left", "turn_right")))
         _sessions[token] = state
         return token, state
 

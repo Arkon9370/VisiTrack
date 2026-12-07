@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import abc
 import logging
+from math import atan2, degrees
 from typing import Any
 
 from PIL import Image
@@ -77,6 +78,8 @@ class FaceDetector(BaseFaceDetector):
         if device is None:
             device = torch.device(device_name(torch))
         self.device = torch.device("cpu") if str(device) == "mps" else device
+        if str(self.device) == "cpu":
+            torch.set_num_threads(settings.cpu_threads)
         self.image_size = image_size
 
         self.mtcnn = MTCNN(
@@ -138,5 +141,13 @@ class FaceDetector(BaseFaceDetector):
             return None, None, None, None
         areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
         i = int(np.argmax(areas))
+        x1, y1, x2, y2 = boxes[i]
+        left_eye, right_eye = landmarks[i, :2]
+        dx, dy = right_eye - left_eye
+        roll = degrees(atan2(float(dy), float(dx)))
+        if 2 < abs(roll) <= 35:
+            image = image.rotate(
+                roll, resample=Image.Resampling.BILINEAR, center=((x1 + x2) / 2, (y1 + y2) / 2),
+            )
         crop = self.mtcnn.extract(image, boxes[i:i + 1], None)
         return crop, boxes[i].tolist(), float(probs[i]), landmarks[i]

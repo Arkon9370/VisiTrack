@@ -186,6 +186,7 @@ export function Models({ notify }: { notify: (message: string) => void }) {
 export function SystemPage({ notify }: { notify: (message: string) => void }) {
   const system = useResource<SystemInfo>('/admin/system')
   const jobs = useResource<Job[]>('/jobs')
+  const doctor = useResource<{ lines: string[] }>('/admin/doctor')
   const [job, setJob] = useState<Job>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -196,7 +197,7 @@ export function SystemPage({ notify }: { notify: (message: string) => void }) {
     finally { setBusy(false) }
   }
   return <Page title="System" description="Review model readiness, local resources and worker activity."
-    actions={<button className="button secondary" onClick={() => { system.reload(); jobs.reload() }}>Refresh health</button>}>
+    actions={<button className="button secondary" onClick={() => { system.reload(); jobs.reload(); doctor.reload() }}>Refresh health</button>}>
     {error && <Notice error>{error}</Notice>}
     {job && <Notice><Link to={`/training?job=${job.id}`}>Watch model preparation</Link>, then refresh system health.</Notice>}
     <State loading={system.loading && !system.data} error={system.error}>{system.data && <>
@@ -219,7 +220,9 @@ export function SystemPage({ notify }: { notify: (message: string) => void }) {
         {!system.data.ml_available ? <Notice>Install <code>requirements-ml.txt</code> and restart VisiTrack.</Notice>
           : !system.data.weights_ready ? <button className="button" disabled={busy} onClick={prepare}><ArrowDownToLine size={17} /> Download baseline weights</button>
           : <p>The active recognition model is available on this laptop.</p>}
-        <p className="muted">Run <code>visitrack doctor</code> for command-line diagnostics and offline weight instructions.</p>
+        <details className="report-group"><summary>Doctor diagnostics</summary>
+          <State error={doctor.error} loading={doctor.loading}><pre className="log">{doctor.data?.lines.join('\n')}</pre></State>
+        </details>
       </Card>
     </>}</State>
     <Card title="Recent jobs"><State error={jobs.error} loading={jobs.loading && !jobs.data}

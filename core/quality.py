@@ -107,7 +107,8 @@ def estimate_pose_from_landmarks(landmarks: np.ndarray | None) -> PoseEstimate |
 
     # Yaw: horizontal offset of the nose from the eye midpoint, normalised
     # by inter-eye distance, mapped to a rough degree scale.
-    yaw = float((nose[0] - eye_mid[0]) / eye_dist * 90.0)
+    # A point moving left in the camera frame is moving to the subject's right.
+    yaw = float((eye_mid[0] - nose[0]) / eye_dist * 90.0)
 
     return PoseEstimate(yaw=yaw, pitch=0.0, roll=roll)
 

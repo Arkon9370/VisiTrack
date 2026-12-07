@@ -83,3 +83,14 @@ def test_build_index_unknown_backend_raises():
 def test_build_index_pgvector_not_implemented():
     with pytest.raises(NotImplementedError):
         build_index("PGVECTOR")
+
+
+def test_faiss_removal_keeps_other_embeddings():
+    pytest.importorskip("faiss")
+    index = build_index("FAISS", dim=3)
+    index.add("remove", [1, 0, 0])
+    index.add("keep", [0, 1, 0])
+    assert index.remove("remove") is True
+    assert index.search([0, 1, 0], top_k=1)[0].identity_id == "keep"
+    index.add("keep", [0, 0, 1])
+    assert index.search([0, 0, 1], top_k=1)[0].similarity == pytest.approx(1)

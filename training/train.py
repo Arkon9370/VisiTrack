@@ -21,6 +21,7 @@ from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
 from backend.runtime import unseal
+from core.config import settings
 from core.device import device_name
 from evaluation.protocols import baseline_wins, issue_metrics
 
@@ -29,7 +30,7 @@ from .data import import_items, metadata, preprocess, split_samples, write_json
 
 class RunConfig(BaseModel):
     dataset: Path | None = None
-    output: Path = Path("runs/local")
+    output: Path = Field(default_factory=lambda: settings.data_dir / "runs" / "local")
     smoke: bool = False
     epochs: int = Field(default=8, ge=1, le=500)
     batch_size: int = Field(default=8, ge=2, le=256)
@@ -133,6 +134,8 @@ def run(
     np.random.seed(config.seed)
     torch.manual_seed(config.seed)
     device = "cpu" if config.smoke else device_name(torch)
+    if device == "cpu" and not config.smoke:
+        torch.set_num_threads(settings.cpu_threads)
     use_bf16 = config.mixed_precision and device == "cuda" and torch.cuda.is_bf16_supported()
 
     eval_transform = transforms.Compose([transforms.ToTensor(), transforms.Lambda(lambda x: (x * 255 - 127.5) / 128)])
@@ -166,7 +169,8 @@ def run(
         if config.loss == "arcface" else nn.Linear(512, len(class_index))
     ).to(device)
     late_prefix = ("block8", "repeat_3", "last_linear", "last_bn", "projection")
-    late, early = [], []
+    late: list[nn.Parameter] = []
+    early: list[nn.Parameter] = []
     for name, param in model.named_parameters():
         (late if name.startswith(late_prefix) else early).append(param)
     optimizer = torch.optim.AdamW([

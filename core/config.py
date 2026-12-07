@@ -40,6 +40,10 @@ def _env_bool(name: str, default: bool) -> bool:
     return val.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _data_dir() -> Path:
+    return Path(_env_str("VISITRACK_DATA_DIR", str(PACKAGE_ROOT / "data"))).expanduser().resolve()
+
+
 @dataclass(frozen=True)
 class Settings:
     """
@@ -53,12 +57,10 @@ class Settings:
     log_level: str = field(default_factory=lambda: _env_str("LOG_LEVEL", "INFO"))
 
     # -- Storage -----------------------------------------------------------
-    data_dir: Path = field(
-        default_factory=lambda: Path(_env_str("VISITRACK_DATA_DIR", str(PACKAGE_ROOT / "data")))
-    )
+    data_dir: Path = field(default_factory=_data_dir)
     database_url: str = field(
         default_factory=lambda: _env_str(
-            "DATABASE_URL", "sqlite:///" + str(Path(_env_str("VISITRACK_DATA_DIR", str(PACKAGE_ROOT / "data"))) / "visitrack.db")
+            "DATABASE_URL", "sqlite:///" + str(_data_dir() / "visitrack.db")
         )
     )
     redis_url: str = field(default_factory=lambda: _env_str("REDIS_URL", "redis://localhost:6379/0"))
@@ -67,6 +69,8 @@ class Settings:
     model_path: str = field(default_factory=lambda: _env_str("MODEL_PATH", ""))
     model_version: str = field(default_factory=lambda: _env_str("MODEL_VERSION", "facenet-vggface2-baseline"))
     device: str = field(default_factory=lambda: _env_str("DEVICE", "auto"))  # auto | cpu | cuda
+
+    cpu_threads: int = field(default_factory=lambda: max(1, _env_int("VISITRACK_CPU_THREADS", min(4, os.cpu_count() or 1))))
 
     # -- Detection / embedding -----------------------------------------------
     face_image_size: int = field(default_factory=lambda: _env_int("FACE_IMAGE_SIZE", 160))
@@ -109,10 +113,15 @@ class Settings:
     cors_origins: tuple[str, ...] = field(default_factory=lambda: tuple(
         origin.strip() for origin in _env_str("CORS_ORIGINS", "").split(",") if origin.strip()
     ))
+    allowed_hosts: tuple[str, ...] = field(default_factory=lambda: tuple(
+        host.strip().lower() for host in _env_str(
+            "VISITRACK_ALLOWED_HOSTS", "localhost,127.0.0.1,::1,testserver",
+        ).split(",") if host.strip()
+    ))
     mock_ml: bool = field(default_factory=lambda: _env_bool("VISITRACK_MOCK_ML", False))
 
     # -- Auth ---------------------------------------------------------------
-    jwt_secret: str = field(default_factory=lambda: _env_str("JWT_SECRET", ""))
+    jwt_secret: str = field(default_factory=lambda: _env_str("JWT_SECRET", ""), repr=False)
     jwt_algorithm: str = field(default_factory=lambda: _env_str("JWT_ALGORITHM", "HS256"))
     jwt_expire_minutes: int = field(default_factory=lambda: _env_int("JWT_EXPIRE_MINUTES", 60 * 8))
 

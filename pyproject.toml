@@ -5,17 +5,20 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "visitrack"
 version = "2.0.0"
-description = "Face-recognition attendance platform: CV pipeline, FastAPI backend, and a legacy Gradio demo."
-requires-python = ">=3.10"
+description = "Local webcam attendance, biometric enrollment, and face-model training."
+requires-python = ">=3.10,<3.13"
 readme = "README.md"
 
+[project.scripts]
+visitrack = "visitrack.__main__:main"
+
 [tool.setuptools.packages.find]
-include = ["core*", "backend*", "training*", "evaluation*"]
+include = ["core*", "backend*", "training*", "evaluation*", "visitrack*", "scripts*"]
 
 [tool.ruff]
 line-length = 110
 target-version = "py310"
-exclude = ["legacy_gradio", "*.ipynb"]
+exclude = ["*.ipynb"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
@@ -36,4 +39,7 @@ filterwarnings = [
 python_version = "3.10"
 ignore_missing_imports = true
 warn_unused_ignores = false
-exclude = ["legacy_gradio", "training", "evaluation"]
+exclude = ["training", "evaluation"]
+
+[tool.setuptools.package-data]
+backend = ["migrations/script.py.mako"]

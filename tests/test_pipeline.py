@@ -81,7 +81,45 @@ def test_smoke_can_resume_same_training_loop(tmp_path):
 
     from training.train import RunConfig, run
 
-    config = RunConfig(smoke=True, output=tmp_path, epochs=1, head_epochs=0, loss="arcface")
-    assert run(config)["synthetic"]
-    assert run(config.model_copy(update={"epochs": 2, "resume": True}))["synthetic"]
+    config = RunConfig(smoke=True, output=tmp_path, epochs=2, head_epochs=0, loss="arcface")
+
+    def interrupt(event):
+        if event.get("epoch") == 1:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        run(config, interrupt)
+    assert run(config.model_copy(update={"resume": True}))["synthetic"]
     assert len((tmp_path / "metrics.jsonl").read_text().splitlines()) == 2
+
+
+def test_zip_import_and_disjoint_preprocessing(temp_data_dir, monkeypatch, request):
+    from zipfile import ZipFile
+
+    monkeypatch.setenv("VISITRACK_MOCK_ML", "1")
+    client = request.getfixturevalue("client")
+    headers = request.getfixturevalue("admin_headers")
+    from training.train import synthetic_items
+
+    archive = io.BytesIO()
+    with ZipFile(archive, "w") as dataset:
+        for identity, name, raw, _origin in synthetic_items():
+            dataset.writestr(f"fixture/{identity}/{name}", raw)
+    response = client.post("/api/v1/datasets/import", headers=headers, data={
+        "name": "Generated import fixture", "source": "zip", "notes": "Generated test pixels", "authorized": "true",
+    }, files={"archive": ("fixture.zip", archive.getvalue(), "application/zip")})
+    assert response.status_code == 202, response.text
+    imported = wait_for_job(client, headers, response.json())["result"]
+    assert imported["identities"] == 8
+    assert imported["images"] == 40
+    identifier = imported["id"]
+    response = client.post(f"/api/v1/datasets/{identifier}/preprocess", headers=headers)
+    assert response.status_code == 202, response.text
+    processed = wait_for_job(client, headers, response.json())["result"]
+    assert processed["aligned"] > 12
+    splits = [set(part) for part in processed["split"].values()]
+    assert all(len(part) >= 2 for part in splits)
+    assert sum(map(len, splits)) == len(set.union(*splits))
+    sample = client.get(f"/api/v1/datasets/{identifier}/samples/0", headers=headers)
+    assert sample.status_code == 200
+    assert sample.headers["Content-Type"] == "image/jpeg"

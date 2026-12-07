@@ -29,7 +29,7 @@ router = APIRouter(prefix="/api/v1/admin", dependencies=[Depends(require_role("M
 def report_rows(db: Session, start: date | None, end: date | None, user_id: str | None) -> list[dict]:
     zone = local_zone(runtime(db).timezone)
     today = utc_now().astimezone(zone).date()
-    start, end = start or today, end or today
+    start, end = start or end or today, end or today
     if end < start or (end - start).days > 366:
         raise HTTPException(422, "Choose a date range of at most one year.")
     query = select(AttendanceEvent, User.display_name).join(User, User.id == AttendanceEvent.user_id).where(
@@ -54,12 +54,16 @@ def reports(
     if format == "json":
         return rows
     headers = ("Person", "Action", "Local timestamp", "Model")
-    contents = []
-    for row in rows:
-        name = row["person"]
-        if name.lstrip().startswith(("=", "+", "-", "@")) or name.startswith(("\r", "\n", "\t")):
-            name = "'" + name
-        contents.append((name, row["action"], row["timestamp"], row["model"]))
+    def safe_cell(value: str | None) -> str:
+        text = value or ""
+        if text.lstrip().startswith(("=", "+", "-", "@")) or text.startswith(("\r", "\n", "\t")):
+            return "'" + text
+        return text
+
+    contents = [
+        tuple(safe_cell(row[key]) for key in ("person", "action", "timestamp", "model"))
+        for row in rows
+    ]
     if format == "xlsx":
         from openpyxl import Workbook
 
@@ -94,9 +98,10 @@ def dashboard(db: Session = Depends(get_db)) -> dict:
     for row in reversed(events):
         if row["action"] == "LOGIN":
             first.setdefault(row["user_id"], datetime.fromisoformat(row["timestamp"]))
-    attempt_counts = dict(db.execute(select(AuthenticationEvent.status, func.count()).where(
+    attempt_rows = db.execute(select(AuthenticationEvent.status, func.count()).where(
         AuthenticationEvent.timestamp >= low, AuthenticationEvent.timestamp < high,
-    ).group_by(AuthenticationEvent.status)).all())
+    ).group_by(AuthenticationEvent.status)).tuples()
+    attempt_counts = {status: count for status, count in attempt_rows}
     latest = select(
         AttendanceEvent.id, AttendanceEvent.event, AttendanceEvent.timestamp, AttendanceEvent.user_id,
         func.row_number().over(partition_by=AttendanceEvent.user_id, order_by=AttendanceEvent.timestamp.desc()).label("n"),
@@ -169,3 +174,10 @@ def system(db: Session = Depends(get_db)) -> dict:
         "platform": platform.system(), "available_ram_bytes": ram, "vram_bytes": vram,
         "suggested_batch_size": 8 if device == "cpu" else 24,
     }
+
+
+@router.get("/doctor")
+def doctor_report() -> dict[str, list[str]]:
+    from visitrack.__main__ import diagnostics
+
+    return {"lines": diagnostics()}

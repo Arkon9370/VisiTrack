@@ -1,3 +1,4 @@
+from datetime import datetime
 from time import monotonic
 from urllib.parse import urlsplit
 
@@ -19,7 +20,7 @@ from core.config import settings
 
 from .. import recognition_service as rs
 from ..capture import finish_capture, new_capture, read_capture
-from ..clock import utc_now
+from ..clock import local_zone, utc_now
 from ..db import SessionLocal, get_db
 from ..limits import kiosk_limit, limit_kiosk, peer
 from ..models import AttendanceEvent, AuthenticationEvent, User
@@ -73,8 +74,14 @@ def process_frame(db: Session, event: str, token: str, host: str, data: bytes) -
         result = RecognitionResult(status=status, quality=quality)
         if person is not None:
             if config.liveness and not state.pose_check(quality.get("pose"), settings.liveness_min_confidence):
-                result.status, result.challenge = "spoof_rejected", challenge
-                result.message = f"Please {state.challenge.replace('_', ' ')}"
+                state.challenge_since = state.challenge_since or now
+                if now - state.challenge_since < 14:
+                    result.status, result.challenge = "liveness_required", challenge
+                    result.message = f"Please {state.challenge.replace('_', ' ')}"
+                    return result
+                result.status = "spoof_rejected"
+                result.message = "Could not verify the requested movement. Try again."
+                finish_capture(token)
             elif votes < config.vote_frames:
                 result.status = "verifying"
                 result.message = f"Hold steady ({votes}/{config.vote_frames})"
@@ -84,7 +91,13 @@ def process_frame(db: Session, event: str, token: str, host: str, data: bytes) -
                     AttendanceEvent.timestamp.desc(), AttendanceEvent.id.desc(),
                 ).first()
                 timestamp = utc_now()
-                if last and last.event == event:
+                zone = local_zone(config.timezone)
+                previous = last.timestamp.astimezone(zone) if last else None
+                stale = (
+                    event == "LOGIN" and last is not None and last.event == "LOGIN"
+                    and previous is not None and previous.date() < timestamp.astimezone(zone).date()
+                )
+                if last and last.event == event and not stale:
                     if (timestamp - last.timestamp).total_seconds() < config.cooldown_seconds:
                         result.status, result.message = "cooldown", "This attendance event was recorded recently."
                     else:
@@ -93,6 +106,10 @@ def process_frame(db: Session, event: str, token: str, host: str, data: bytes) -
                 elif event == "LOGOUT" and (last is None or last.event != "LOGIN"):
                     result.status, result.message = "already_recorded", "No active check-in."
                 else:
+                    if stale and previous is not None:
+                        closed = max(previous, datetime.combine(previous.date(), config.work_end, zone))
+                        db.add(AttendanceEvent(user_id=person.id, event="AUTO_LOGOUT",
+                                               model_version=model.name, timestamp=closed))
                     db.add(AttendanceEvent(user_id=person.id, event=event, similarity=similarity,
                                            model_version=model.name, timestamp=timestamp))
                     result.status = "success"
@@ -128,7 +145,7 @@ def _socket_frame(action: str, token: str, host: str, raw: bytes) -> dict:
 @router.websocket("/stream/{action}/{token}")
 async def stream(socket: WebSocket, action: str, token: str) -> None:
     origin = socket.headers.get("origin")
-    if not origin or (
+    if socket.url.hostname not in settings.allowed_hosts or not origin or (
         urlsplit(origin).netloc != socket.headers.get("host") and origin not in settings.cors_origins
     ):
         await socket.close(code=1008)
@@ -140,7 +157,7 @@ async def stream(socket: WebSocket, action: str, token: str) -> None:
             data = await socket.receive_bytes()
             response = await run_in_threadpool(_socket_frame, action, token, host, data)
             await socket.send_json(response)
-            if response["status"] in {"success", "already_recorded", "cooldown"}:
+            if response["status"] in {"success", "already_recorded", "cooldown", "spoof_rejected"}:
                 await socket.close()
                 return
     except WebSocketDisconnect:

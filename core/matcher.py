@@ -73,7 +73,7 @@ class BruteForceIndex(EmbeddingIndex):
         norm = np.linalg.norm(vec)
         if norm > 0:
             vec = vec / norm
-        if identity_id in self._ids:
+        if identity_id in self._ids and self._matrix is not None:
             idx = self._ids.index(identity_id)
             self._matrix[idx] = vec
             return

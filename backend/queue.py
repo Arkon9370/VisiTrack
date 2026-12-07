@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import subprocess
 import sys
 from contextlib import suppress
@@ -19,6 +20,8 @@ from core.config import settings
 from .clock import utc_now
 from .db import SessionLocal
 from .models import AuditLog, Job
+
+logger = logging.getLogger(__name__)
 
 ACTIVE = {"queued", "running", "cancelling"}
 TERMINAL = {"succeeded", "cancelled", "failed", "interrupted"}
@@ -73,6 +76,9 @@ def mark_orphans() -> None:
             row.status = "interrupted"
             row.error = "The local server restarted while this job was running."
             row.ended_at = utc_now()
+            directory = job_dir(row.id)
+            for filename in (f"vectors-{row.attempt}.bin", f"result-{row.attempt}.json", "incoming.zip", "incoming-pairs.txt"):
+                (directory / filename).unlink(missing_ok=True)
 
 
 def _finalize(job_id: str, attempt: str, code: int) -> None:
@@ -140,7 +146,10 @@ async def supervise() -> None:
                         await asyncio.to_thread(_finalize, *current, 1)
                         process, current = None, None
             if monotonic() - last_prune >= 3600:
-                await asyncio.to_thread(prune)
+                try:
+                    await asyncio.to_thread(prune)
+                except Exception:
+                    logger.exception("Retention maintenance could not finish")
                 last_prune = monotonic()
             await asyncio.sleep(0.2)
     finally:

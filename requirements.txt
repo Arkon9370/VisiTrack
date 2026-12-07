@@ -1,6 +1,2 @@
-# Convenience umbrella: installs everything (backend + ML stack).
-# For a lighter/faster install pick just what you need:
-#   pip install -r requirements-backend.txt   # API only, no torch
-#   pip install -r requirements-ml.txt         # + face detection/embedding/training
 -r requirements-backend.txt
 -r requirements-ml.txt

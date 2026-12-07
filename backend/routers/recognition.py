@@ -98,6 +98,14 @@ def register(
             db.add(user)
             db.flush()
         else:
+            if user.training_opt_in and not training_opt_in:
+                from training.data import dataset_root, delete_subject
+
+                from .datasets import ensure_no_jobs
+
+                ensure_no_jobs(db)
+                for manifest in dataset_root("0" * 32).parent.glob("*/meta.json"):
+                    delete_subject(manifest.parent, user.id)
             user.embeddings.clear()
             db.query(FaceCrop).filter_by(user_id=user.id).delete()
         user.display_name, user.slug = display_name.strip(), slug

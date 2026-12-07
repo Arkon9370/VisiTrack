@@ -84,7 +84,7 @@ export function Kiosk() {
         if (serial !== attempt.current) return
         const status = JSON.parse(message.data) as Result
         if (status.status !== 'waiting') setResult(status)
-        if (['success', 'already_recorded', 'cooldown', 'error'].includes(status.status)) {
+        if (['success', 'already_recorded', 'cooldown', 'spoof_rejected', 'error'].includes(status.status)) {
           if (status.status === 'success') chime()
           if (status.status === 'error') setError(status.message || 'Recognition failed. Try again.')
           stop()

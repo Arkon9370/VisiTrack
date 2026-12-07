@@ -24,6 +24,7 @@ MAX_FRAME = 4 * 1024 * 1024
 _index: EmbeddingIndex | None = None
 _index_key: tuple[str, int] | None = None
 _owners: dict[str, str] = {}
+_prototypes: dict[str, np.ndarray] = {}
 
 
 @lru_cache(maxsize=1)
@@ -147,6 +148,7 @@ def invalidate_gallery() -> None:
     with recognition_lock:
         _index, _index_key = None, None
         _owners.clear()
+        _prototypes.clear()
 
 
 def refresh_user(db: Session, user_id: str, model_name: str) -> None:
@@ -156,12 +158,15 @@ def refresh_user(db: Session, user_id: str, model_name: str) -> None:
         for key in [key for key, owner in _owners.items() if owner == user_id]:
             _index.remove(key)
             _owners.pop(key)
+            _prototypes.pop(key)
         person = db.get(User, user_id)
         if person and person.is_active and not person.needs_reenrollment:
             for record in person.embeddings:
                 if record.model_version == model_name:
-                    _index.add(record.id, bytes_to_vector(record.vector))
+                    vector = bytes_to_vector(record.vector)
+                    _index.add(record.id, vector)
                     _owners[record.id] = person.id
+                    _prototypes[record.id] = vector
 
 
 def search(
@@ -173,27 +178,30 @@ def search(
         model = active_model(db)
         key = (model.name, model.embedding_dim)
         if _index is None or _index_key != key:
-            index = build_index(settings.index_backend, model.embedding_dim)
+            try:
+                index = build_index(settings.index_backend, model.embedding_dim)
+            except ImportError as exc:
+                raise HTTPException(503, "Install faiss-cpu or set INDEX_BACKEND=BRUTE_FORCE.") from exc
             _owners.clear()
+            _prototypes.clear()
             records = db.query(FaceEmbeddingRecord).join(User).filter(
                 FaceEmbeddingRecord.model_version == model.name,
                 User.is_active.is_(True), User.needs_reenrollment.is_(False),
             )
             for record in records:
-                index.add(record.id, bytes_to_vector(record.vector))
+                vector = bytes_to_vector(record.vector)
+                index.add(record.id, vector)
                 _owners[record.id] = record.user_id
+                _prototypes[record.id] = vector
             _index, _index_key = index, key
         groups: dict[str, list[float]] = {}
         if len(_index) == 0:
             return []
         if config.score_strategy == "mean":
-            records = db.query(FaceEmbeddingRecord).filter(
-                FaceEmbeddingRecord.id.in_(_owners),
-            )
             vectors: dict[str, list[np.ndarray]] = {}
-            for record in records:
-                if user_id is None or user_id == record.user_id:
-                    vectors.setdefault(record.user_id, []).append(bytes_to_vector(record.vector))
+            for record_id, owner in _owners.items():
+                if user_id is None or user_id == owner:
+                    vectors.setdefault(owner, []).append(_prototypes[record_id])
             for owner, prototypes in vectors.items():
                 center = np.mean(prototypes, axis=0)
                 norm = np.linalg.norm(center)
@@ -205,5 +213,5 @@ def search(
                 if user_id is None or user_id == owner:
                     groups.setdefault(owner, []).append(hit.similarity)
         count = config.score_top_k if config.score_strategy == "top_k" else 1
-        results = [Match(owner, float(np.mean(scores[:count]))) for owner, scores in groups.items()]
+        results = [Match(owner, float(np.clip(np.mean(scores[:count]), -1, 1))) for owner, scores in groups.items()]
         return sorted(results, key=lambda item: -item.similarity)[:top_k]

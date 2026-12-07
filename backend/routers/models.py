@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from core.config import settings
 from training.data import dataset_root, metadata
 
+from ..clock import local_zone
 from ..db import get_db
 from ..models import AdminUser, AppState, ModelVersion
 from ..queue import enqueue, serialize
@@ -18,10 +19,11 @@ admin_role = Depends(require_role("ADMIN"))
 @router.get("")
 def registry(db: Session = Depends(get_db)) -> dict:
     active = active_model(db)
+    zone = local_zone(runtime(db).timezone)
     state = db.get(AppState, "model")
     return {"active": active.name, "baseline": BASELINE, "previous": state.value.get("previous") if state else None,
             "models": [
-                {"name": model.name, "created_at": model.created_at, "threshold": model.threshold,
+                {"name": model.name, "created_at": model.created_at.astimezone(zone), "threshold": model.threshold,
                  "metrics": model.metrics, "dataset_hash": model.training_dataset, "git_commit": model.git_commit}
                 for model in db.query(ModelVersion).order_by(ModelVersion.created_at)
             ]}

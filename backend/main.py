@@ -14,11 +14,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager, suppress
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from filelock import FileLock
 
 from core.config import PACKAGE_ROOT, settings
 
@@ -27,7 +29,7 @@ from .models import ModelVersion
 from .queue import mark_orphans, supervise
 from .routers import admin, attendance, auth, datasets, health, jobs, kiosk, models, recognition, users
 from .routers import settings as settings_router
-from .runtime import BASELINE, encryption
+from .runtime import BASELINE, encryption, runtime
 from .security import signing_secret
 
 logging.basicConfig(level=getattr(logging, settings.log_level.upper(), logging.INFO))
@@ -36,23 +38,26 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    signing_secret()
-    if settings.mock_ml and settings.env == "production":
-        raise RuntimeError("Mock recognition is available in development only")
-    encryption()
-    init_db()
-    with SessionLocal.begin() as db:
-        if db.query(ModelVersion).filter_by(name=BASELINE).first() is None:
-            db.add(ModelVersion(name=BASELINE, checkpoint_path=settings.model_path or None))
-    logger.info("VisiTrack API started (env=%s)", settings.env)
-    mark_orphans()
-    queue_task = asyncio.create_task(supervise())
-    try:
-        yield
-    finally:
-        queue_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await queue_task
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    with FileLock(settings.data_dir / ".server.lock", timeout=0):
+        signing_secret()
+        if settings.mock_ml and settings.env == "production":
+            raise RuntimeError("Mock recognition is available in development only")
+        encryption()
+        init_db()
+        with SessionLocal.begin() as db:
+            runtime(db)
+            if db.query(ModelVersion).filter_by(name=BASELINE).first() is None:
+                db.add(ModelVersion(name=BASELINE, checkpoint_path=settings.model_path or None))
+        logger.info("VisiTrack API started (env=%s)", settings.env)
+        mark_orphans()
+        queue_task = asyncio.create_task(supervise())
+        try:
+            yield
+        finally:
+            queue_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await queue_task
 
 
 app = FastAPI(
@@ -69,6 +74,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def check_host(request: Request, call_next):
+    try:
+        host = urlsplit("//" + request.headers.get("host", "")).hostname
+    except ValueError:
+        host = None
+    if host not in settings.allowed_hosts:
+        return JSONResponse({"detail": "Use a configured VisiTrack hostname."}, status_code=400)
+    return await call_next(request)
 
 app.include_router(health.router)
 app.include_router(admin.router)

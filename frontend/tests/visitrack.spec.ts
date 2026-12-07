@@ -67,6 +67,26 @@ test('first run, webcam enrollment, kiosk, exports, jobs and themes', async ({ p
   for (const theme of ['light', 'dark']) {
     await page.getByLabel('Theme', { exact: true }).selectOption(theme)
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    const ratios = await page.evaluate(() => {
+      const styles = getComputedStyle(document.documentElement)
+      const luminance = (property: string) => {
+        const color = styles.getPropertyValue(property).trim()
+        const channels = color.length === 4 ? [...color.slice(1)].map((part) => part.repeat(2)) : color.slice(1).match(/../g)!
+        return channels.map((component) => {
+          const value = Number.parseInt(component, 16) / 255
+          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+        }).reduce((total, value, index) => total + value * [0.2126, 0.7152, 0.0722][index], 0)
+      }
+      return [
+        ['--ink', '--surface'], ['--muted', '--page'], ['--muted', '--surface-soft'],
+        ['--accent', '--accent-soft'], ['--on-accent', '--accent'], ['--good', '--good-bg'],
+        ['--warn', '--warn-bg'], ['--bad', '--bad-bg'],
+      ].map(([foreground, background]) => {
+        const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a)
+        return (values[0] + 0.05) / (values[1] + 0.05)
+      })
+    })
+    for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.5)
     for (const [nav, heading] of screens) {
       await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: nav, exact: true }).click()
       await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()

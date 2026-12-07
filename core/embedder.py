@@ -9,6 +9,7 @@ ArcFace-trained checkpoint — see training/).
 from __future__ import annotations
 
 import abc
+import hashlib
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -23,6 +24,7 @@ from .device import device_name
 logger = logging.getLogger(__name__)
 
 
+BASELINE_SHA256 = "281cebca8662831adb987a874bdcb36e73f5b1c6dc5ee5878f305e985625d99b"
 BASELINE_FILENAME = "20180402-114759-vggface2.pt"
 BASELINE_SOURCE = (
     "https://github.com/timesler/facenet-pytorch/releases/download/v2.2.9/"
@@ -34,11 +36,19 @@ def weights_file() -> Path:
     return settings.data_dir / "models" / BASELINE_FILENAME
 
 
+def verify_weights(path: Path) -> bool:
+    with path.open("rb") as handle:
+        digest = hashlib.sha256()
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest() == BASELINE_SHA256
+
+
 def prepare_weights(emit: Callable[[dict], None]) -> dict:
     if settings.mock_ml:
         return {"ready": True, "mock": True}
     target = weights_file()
-    if target.is_file():
+    if target.is_file() and verify_weights(target):
         return {"ready": True, "size": target.stat().st_size}
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(".partial")
@@ -53,6 +63,8 @@ def prepare_weights(emit: Callable[[dict], None]) -> dict:
                       "progress": amount / length if length else 0})
         if not amount or (length and length != amount):
             raise OSError("The weight download was incomplete. Retry or install the file offline.")
+        if not verify_weights(partial):
+            raise OSError("The baseline download does not match the expected SHA-256 digest.")
         partial.replace(target)
     finally:
         partial.unlink(missing_ok=True)
@@ -114,6 +126,8 @@ class FaceEmbedder(BaseFaceEmbedder):
         weights_path = weights_path or weights_file()
         if not weights_path.is_file():
             raise FileNotFoundError("Prepare the baseline model from System or install the official weights offline.")
+        if weights_path == weights_file() and not verify_weights(weights_path):
+            raise OSError("The local baseline weights do not match the expected SHA-256 digest.")
         self.model = InceptionResnetV1(pretrained=None).to(self.device)
         self.loaded_weights_path: str | None = None
         if weights_path:
