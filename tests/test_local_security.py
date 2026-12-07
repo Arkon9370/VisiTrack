@@ -164,3 +164,20 @@ def test_liveness_required_for_enrollment_and_kiosk(temp_data_dir, monkeypatch, 
         assert socket.receive_json()["status"] == "liveness_required"
         socket.send_bytes(turned[1])
         assert socket.receive_json()["status"] == "success"
+
+
+def test_production_rejects_placeholder_and_local_key_persists(client, temp_data_dir, monkeypatch):
+    from dataclasses import replace
+
+    from backend import security
+
+    key_path = temp_data_dir / ".jwt-secret"
+    original = security.signing_secret()
+    assert len(original) >= 32
+    assert key_path.read_text() == original
+    security.signing_secret.cache_clear()
+    assert security.signing_secret() == original
+    monkeypatch.setattr(security, "settings", replace(security.settings, env="production", jwt_secret="dev-secret-change-me"))
+    security.signing_secret.cache_clear()
+    with pytest.raises(RuntimeError, match="Replace the default"):
+        security.signing_secret()
