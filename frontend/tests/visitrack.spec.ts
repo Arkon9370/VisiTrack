@@ -1,0 +1,84 @@
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { expect, test } from '@playwright/test'
+
+test('first run, webcam enrollment, kiosk, exports, jobs and themes', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Create your admin account' })).toBeVisible()
+  await page.getByLabel('Username').fill('operator')
+  await page.getByLabel('Password').fill('password-for-test-only')
+  await page.getByRole('button', { name: 'Create admin account' }).click()
+  await expect(page.getByRole('heading', { name: 'Set up VisiTrack' })).toBeVisible()
+  await page.getByRole('link', { name: 'Enroll person' }).last().click()
+  await page.getByLabel('Full name').fill('Camera Test')
+  await page.getByLabel('The person consents to face recognition for attendance.').check()
+  await page.getByLabel('Keep face crops').check()
+  await page.getByRole('button', { name: 'Enable camera' }).click()
+  const capture = page.getByRole('button', { name: 'Capture photo' })
+  await expect(capture).toBeEnabled()
+  for (const current of ['Face forward', 'Turn left', 'Turn right', 'Look up', 'Look down', 'Smile naturally', 'Change the lighting']) {
+    await expect(page.getByText(current, { exact: true }).first()).toBeVisible()
+    const accepted = page.waitForResponse((response) => response.url().includes('capture-preview'))
+    await capture.click()
+    expect((await (await accepted).json()).accepted).toBeTruthy()
+  }
+  await page.getByRole('button', { name: 'Save enrollment' }).click()
+  await expect(page.getByRole('heading', { name: 'Enrollment complete' })).toBeVisible()
+  await expect(page.getByText('Enrolled using 7 of 7 images.').first()).toBeVisible()
+  await page.getByRole('link', { name: 'Open kiosk' }).last().click()
+  await expect(page.getByRole('heading', { name: 'Attendance kiosk' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Enable camera' }).click()
+  await page.getByRole('button', { name: 'Check in', exact: true }).click()
+  await expect(page.getByText('Checked in, Camera Test')).toBeVisible()
+  await page.getByRole('button', { name: 'Check out', exact: true }).click()
+  await expect(page.getByText('Checked out, Camera Test')).toBeVisible()
+  await page.getByRole('link', { name: 'Admin', exact: true }).click()
+  await page.getByRole('link', { name: 'Reports', exact: true }).click()
+  await expect(page.getByRole('cell', { name: 'Camera Test', exact: true })).toHaveCount(2)
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export CSV' }).click()
+  const csv = await download
+  expect(csv.suggestedFilename()).toBe('attendance.csv')
+  const content = await readFile((await csv.path())!, 'utf-8')
+  expect(content).toContain('Camera Test,LOGIN')
+  expect(content).toContain('Camera Test,LOGOUT')
+  expect(content).toContain('+05:30')
+  const excel = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export XLSX' }).click()
+  expect((await excel).suggestedFilename()).toBe('attendance.xlsx')
+
+  await page.getByRole('link', { name: 'Training', exact: true }).click()
+  await expect(page.getByText('Training hardware')).toBeVisible()
+  await page.getByRole('button', { name: 'New run' }).click()
+  await page.getByLabel('Run name').fill('Browser smoke')
+  await page.getByLabel('Preset').selectOption('smoke')
+  await page.getByRole('button', { name: 'Start run' }).click()
+  await expect(page.getByRole('heading', { name: 'Browser smoke' })).toBeVisible()
+  await page.getByRole('button', { name: 'Stop job' }).click()
+  await page.getByRole('button', { name: 'Confirm stop' }).click()
+  await expect(page.getByRole('button', { name: 'Resume run' })).toBeVisible()
+
+  const screens = [
+    ['Overview', 'Attendance overview'], ['People', 'People'], ['Reports', 'Attendance reports'],
+    ['Activity logs', 'Activity logs'], ['Datasets', 'Datasets'], ['Training', 'Training and jobs'],
+    ['Models', 'Models'], ['Settings', 'Settings'], ['System', 'System'],
+  ]
+  for (const theme of ['light', 'dark']) {
+    await page.getByLabel('Theme', { exact: true }).selectOption(theme)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    for (const [nav, heading] of screens) {
+      await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: nav, exact: true }).click()
+      await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+    }
+    await page.getByRole('link', { name: 'Overview', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Recognition attempts' })).toBeVisible()
+    if (process.env.VISITRACK_SCREENSHOTS) {
+      await page.screenshot({ path: resolve(`../docs/screenshots/overview-${theme}.png`), animations: 'disabled' })
+    }
+  }
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Sign in to VisiTrack' })).toBeVisible()
+})

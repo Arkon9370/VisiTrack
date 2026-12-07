@@ -53,3 +53,5 @@ htmlcov/
 frontend/node_modules/
 frontend/playwright-report/
 frontend/test-results/
+frontend/.e2e/
+.npm-cache-visitrack/
