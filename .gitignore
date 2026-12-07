@@ -48,3 +48,8 @@ Thumbs.db
 .ruff_cache/
 htmlcov/
 .coverage
+
+.venv*/
+frontend/node_modules/
+frontend/playwright-report/
+frontend/test-results/
