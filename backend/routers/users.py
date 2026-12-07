@@ -10,7 +10,7 @@ from ..models import AdminUser, AuditLog, User
 from ..schemas import UserOut
 from ..security import require_role
 
-router = APIRouter(prefix="/api/v1/users", tags=["users"])
+router = APIRouter(prefix="/api/v1/users", tags=["users"], dependencies=[Depends(require_role("MANAGER"))])
 
 
 def _slugify(name: str) -> str:

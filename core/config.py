@@ -57,7 +57,7 @@ class Settings:
     )
     database_url: str = field(
         default_factory=lambda: _env_str(
-            "DATABASE_URL", f"sqlite:///{PACKAGE_ROOT / 'data' / 'visitrack.db'}"
+            "DATABASE_URL", "sqlite:///" + str(Path(_env_str("VISITRACK_DATA_DIR", str(PACKAGE_ROOT / "data"))) / "visitrack.db")
         )
     )
     redis_url: str = field(default_factory=lambda: _env_str("REDIS_URL", "redis://localhost:6379/0"))
@@ -100,8 +100,14 @@ class Settings:
     temporal_vote_window: int = field(default_factory=lambda: _env_int("TEMPORAL_VOTE_WINDOW", 5))
     attendance_cooldown_seconds: int = field(default_factory=lambda: _env_int("ATTENDANCE_COOLDOWN_SECONDS", 60))
 
+    timezone: str = field(default_factory=lambda: _env_str("VISITRACK_TIMEZONE", ""))
+    cors_origins: tuple[str, ...] = field(default_factory=lambda: tuple(
+        origin.strip() for origin in _env_str("CORS_ORIGINS", "").split(",") if origin.strip()
+    ))
+    mock_ml: bool = field(default_factory=lambda: _env_bool("VISITRACK_MOCK_ML", False))
+
     # -- Auth ---------------------------------------------------------------
-    jwt_secret: str = field(default_factory=lambda: _env_str("JWT_SECRET", "dev-secret-change-me"))
+    jwt_secret: str = field(default_factory=lambda: _env_str("JWT_SECRET", ""))
     jwt_algorithm: str = field(default_factory=lambda: _env_str("JWT_ALGORITHM", "HS256"))
     jwt_expire_minutes: int = field(default_factory=lambda: _env_int("JWT_EXPIRE_MINUTES", 60 * 8))
 

@@ -27,12 +27,11 @@ Design notes
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy import (
     JSON,
     Boolean,
-    DateTime,
     Float,
     ForeignKey,
     LargeBinary,
@@ -40,6 +39,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from .clock import UTCDateTime, utc_now
 from .db import Base
 
 
@@ -55,7 +55,7 @@ class User(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     display_name: Mapped[str] = mapped_column(String, nullable=False)
     slug: Mapped[str] = mapped_column(String, unique=True, index=True, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
     embeddings: Mapped[list[FaceEmbeddingRecord]] = relationship(
@@ -74,7 +74,7 @@ class FaceEmbeddingRecord(Base):
     dim: Mapped[int] = mapped_column(default=512)
     model_version: Mapped[str] = mapped_column(String, nullable=False)
     source_image_count: Mapped[int] = mapped_column(default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
 
     user: Mapped[User] = relationship(back_populates="embeddings")
 
@@ -89,7 +89,7 @@ class AttendanceEvent(Base):
     event: Mapped[str] = mapped_column(String, nullable=False)  # LOGIN | LOGOUT | AUTO_LOGOUT
     similarity: Mapped[float] = mapped_column(Float, nullable=True)
     model_version: Mapped[str] = mapped_column(String, nullable=True)
-    timestamp: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+    timestamp: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, index=True)
 
 
 class AuthenticationEvent(Base):
@@ -104,7 +104,7 @@ class AuthenticationEvent(Base):
     threshold: Mapped[float] = mapped_column(Float, nullable=True)
     model_version: Mapped[str] = mapped_column(String, nullable=True)
     detail: Mapped[dict] = mapped_column(JSON, nullable=True)
-    timestamp: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+    timestamp: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, index=True)
 
 
 class AdminUser(Base):
@@ -116,7 +116,7 @@ class AdminUser(Base):
     username: Mapped[str] = mapped_column(String, unique=True, index=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String, nullable=False)
     role: Mapped[str] = mapped_column(String, default="ADMIN")  # ADMIN | MANAGER | USER
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
@@ -130,7 +130,7 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String, nullable=False)
     target: Mapped[str] = mapped_column(String, nullable=True)
     detail: Mapped[dict] = mapped_column(JSON, nullable=True)
-    timestamp: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+    timestamp: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
 
 
 class ModelVersion(Base):
@@ -145,4 +145,4 @@ class ModelVersion(Base):
     threshold: Mapped[float] = mapped_column(Float, nullable=True)
     training_dataset: Mapped[str] = mapped_column(String, nullable=True)
     git_commit: Mapped[str] = mapped_column(String, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)

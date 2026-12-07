@@ -12,10 +12,11 @@ from .. import recognition_service as rs
 from ..db import get_db
 from ..models import FaceEmbeddingRecord, User
 from ..schemas import RecognitionResult
+from ..security import require_role
 from .users import _slugify
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/v1/recognition", tags=["recognition"])
+router = APIRouter(prefix="/api/v1/recognition", tags=["recognition"], dependencies=[Depends(require_role("MANAGER"))])
 
 MIN_ENROLLMENT_IMAGES = 3
 
@@ -31,7 +32,7 @@ def _require_ml_stack() -> None:
         )
 
 
-@router.post("/register", response_model=RecognitionResult, status_code=status.HTTP_201_CREATED)
+@router.post("/register", response_model=RecognitionResult, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_role("ADMIN"))])
 async def register(
     display_name: str = Form(...),
     images: list[UploadFile] = File(...),

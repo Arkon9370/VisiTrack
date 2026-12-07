@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
@@ -8,10 +8,14 @@ from sqlalchemy.orm import Session
 from core.config import settings
 
 from .. import recognition_service as rs
+from ..clock import day_bounds, local_zone, utc_now
 from ..db import get_db
+from ..limits import limit_kiosk
 from ..models import AttendanceEvent, AuthenticationEvent, User
 from ..schemas import AttendanceEventOut, RecognitionResult
+from ..security import require_role
 
+reader = Depends(require_role("MANAGER"))
 router = APIRouter(prefix="/api/v1/attendance", tags=["attendance"])
 
 
@@ -53,7 +57,7 @@ def _identify_from_upload(db: Session, image: UploadFile) -> tuple[User | None, 
     return user, matches[0].similarity, "success"
 
 
-@router.post("/login", response_model=RecognitionResult)
+@router.post("/login", response_model=RecognitionResult, dependencies=[Depends(limit_kiosk)])
 def login(image: UploadFile = File(...), db: Session = Depends(get_db)) -> RecognitionResult:
     if not rs.ml_stack_available():
         raise HTTPException(status_code=503, detail="ML stack not installed.")
@@ -90,7 +94,7 @@ def login(image: UploadFile = File(...), db: Session = Depends(get_db)) -> Recog
     )
 
 
-@router.post("/logout", response_model=RecognitionResult)
+@router.post("/logout", response_model=RecognitionResult, dependencies=[Depends(limit_kiosk)])
 def logout(image: UploadFile = File(...), db: Session = Depends(get_db)) -> RecognitionResult:
     if not rs.ml_stack_available():
         raise HTTPException(status_code=503, detail="ML stack not installed.")
@@ -126,32 +130,34 @@ def logout(image: UploadFile = File(...), db: Session = Depends(get_db)) -> Reco
     )
 
 
-@router.get("/today", response_model=list[AttendanceEventOut])
+@router.get("/today", response_model=list[AttendanceEventOut], dependencies=[reader])
 def today(db: Session = Depends(get_db)) -> list[AttendanceEvent]:
-    start = datetime.combine(date.today(), datetime.min.time())
+    zone = local_zone()
+    start, end = day_bounds(utc_now().astimezone(zone).date(), zone)
     return (
         db.query(AttendanceEvent)
-        .filter(AttendanceEvent.timestamp >= start)
+        .filter(AttendanceEvent.timestamp >= start, AttendanceEvent.timestamp < end)
         .order_by(AttendanceEvent.timestamp.desc())
         .all()
     )
 
 
-@router.get("/history", response_model=list[AttendanceEventOut])
+@router.get("/history", response_model=list[AttendanceEventOut], dependencies=[reader])
 def history(
     start_date: date | None = None,
     end_date: date | None = None,
     db: Session = Depends(get_db),
 ) -> list[AttendanceEvent]:
+    zone = local_zone()
     q = db.query(AttendanceEvent)
     if start_date:
-        q = q.filter(AttendanceEvent.timestamp >= datetime.combine(start_date, datetime.min.time()))
+        q = q.filter(AttendanceEvent.timestamp >= day_bounds(start_date, zone)[0])
     if end_date:
-        q = q.filter(AttendanceEvent.timestamp <= datetime.combine(end_date, datetime.max.time()))
+        q = q.filter(AttendanceEvent.timestamp < day_bounds(end_date, zone)[1])
     return q.order_by(AttendanceEvent.timestamp.desc()).limit(1000).all()
 
 
-@router.get("/{user_id}", response_model=list[AttendanceEventOut])
+@router.get("/{user_id}", response_model=list[AttendanceEventOut], dependencies=[reader])
 def user_history(user_id: str, db: Session = Depends(get_db)) -> list[AttendanceEvent]:
     if not db.get(User, user_id):
         raise HTTPException(status_code=404, detail="User not found")

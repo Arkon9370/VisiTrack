@@ -9,18 +9,18 @@ def test_health(client):
     assert "ml_stack_available" in body
 
 
-def test_users_empty_initially(client):
-    r = client.get("/api/v1/users")
+def test_users_empty_initially(client, admin_headers):
+    r = client.get("/api/v1/users", headers=admin_headers)
     assert r.status_code == 200
     assert r.json() == []
 
 
-def test_get_missing_user_404(client):
-    r = client.get("/api/v1/users/does-not-exist")
+def test_get_missing_user_404(client, admin_headers):
+    r = client.get("/api/v1/users/does-not-exist", headers=admin_headers)
     assert r.status_code == 404
 
 
-def test_recognition_endpoints_503_without_ml_stack(client, monkeypatch):
+def test_recognition_endpoints_503_without_ml_stack(client, monkeypatch, admin_headers):
     """
     On a machine without torch/facenet-pytorch installed (this sandbox),
     recognition endpoints must fail loudly with 503, not a bare 500/ImportError.
@@ -31,6 +31,7 @@ def test_recognition_endpoints_503_without_ml_stack(client, monkeypatch):
 
     r = client.post(
         "/api/v1/recognition/register",
+        headers=admin_headers,
         data={"display_name": "Jane Doe"},
         files=[("images", ("a.jpg", b"fake-bytes", "image/jpeg"))],
     )
@@ -38,6 +39,7 @@ def test_recognition_endpoints_503_without_ml_stack(client, monkeypatch):
 
     r = client.post(
         "/api/v1/recognition/identify",
+        headers=admin_headers,
         files={"image": ("a.jpg", b"fake-bytes", "image/jpeg")},
     )
     assert r.status_code == 503
@@ -94,12 +96,12 @@ def test_manager_role_cannot_delete_user(client):
     assert r.status_code == 403
 
 
-def test_attendance_today_empty(client):
-    r = client.get("/api/v1/attendance/today")
+def test_attendance_today_empty(client, admin_headers):
+    r = client.get("/api/v1/attendance/today", headers=admin_headers)
     assert r.status_code == 200
     assert r.json() == []
 
 
-def test_attendance_history_unknown_user_404(client):
-    r = client.get("/api/v1/attendance/does-not-exist")
+def test_attendance_history_unknown_user_404(client, admin_headers):
+    r = client.get("/api/v1/attendance/does-not-exist", headers=admin_headers)
     assert r.status_code == 404

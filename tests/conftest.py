@@ -37,3 +37,10 @@ def client(temp_data_dir):
 
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture()
+def admin_headers(client):
+    response = client.post("/api/v1/auth/setup", json={"username": "owner", "password": "long-local-password"})
+    assert response.status_code == 201
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}

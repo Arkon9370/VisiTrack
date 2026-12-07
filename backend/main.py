@@ -21,6 +21,7 @@ from core.config import settings
 
 from .db import init_db
 from .routers import attendance, auth, health, recognition, users
+from .security import signing_secret
 
 logging.basicConfig(level=getattr(logging, settings.log_level.upper(), logging.INFO))
 logger = logging.getLogger(__name__)
@@ -28,8 +29,9 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    signing_secret()
     init_db()
-    logger.info("VisiTrack API started (env=%s, database=%s)", settings.env, settings.database_url)
+    logger.info("VisiTrack API started (env=%s)", settings.env)
     yield
 
 
@@ -40,13 +42,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS: permissive in development, expected to be locked down to the actual
-# frontend origin(s) via env-driven config in a real deployment. Not doing
-# that configurability here to avoid inventing a frontend origin that
-# doesn't exist yet.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"] if settings.env == "development" else [],
+    allow_origins=list(settings.cors_origins),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -62,7 +60,7 @@ app.include_router(attendance.router)
 def main() -> None:  # pragma: no cover
     import uvicorn
 
-    uvicorn.run("backend.main:app", host="0.0.0.0", port=8000, reload=False)
+    uvicorn.run("backend.main:app", host="127.0.0.1", port=8000, reload=False)
 
 
 if __name__ == "__main__":  # pragma: no cover
