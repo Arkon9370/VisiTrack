@@ -9,7 +9,7 @@ from ..clock import local_zone
 from ..db import get_db
 from ..models import AdminUser, AppState, ModelVersion
 from ..queue import enqueue, serialize
-from ..runtime import BASELINE, active_model, runtime
+from ..runtime import BASELINE, active_model, model_is_mock, runtime
 from ..security import require_role
 
 router = APIRouter(prefix="/api/v1/models", tags=["models"], dependencies=[Depends(require_role("MANAGER"))])
@@ -38,8 +38,11 @@ class Evaluation(BaseModel):
 
 @router.post("/{name}/evaluate", status_code=202)
 def evaluate(name: str, payload: Evaluation, db: Session = Depends(get_db), admin: AdminUser = admin_role) -> dict:
-    if not db.query(ModelVersion).filter_by(name=name).first():
+    model = db.query(ModelVersion).filter_by(name=name).first()
+    if model is None:
         raise HTTPException(404, "Model version not found")
+    if model_is_mock(model) != settings.mock_ml:
+        raise HTTPException(409, "Select a model for the current recognition mode.")
     if payload.dataset:
         try:
             if not metadata(dataset_root(payload.dataset)).get("preprocessed"):
@@ -57,8 +60,8 @@ def promote(name: str, override: bool = False, db: Session = Depends(get_db),
     model = db.query(ModelVersion).filter_by(name=name).first()
     if model is None:
         raise HTTPException(404, "Model version not found")
-    if (model.metrics or {}).get("synthetic") and not settings.mock_ml:
-        raise HTTPException(409, "Synthetic models are for mock installations only.")
+    if model_is_mock(model) != settings.mock_ml:
+        raise HTTPException(409, "Select a model for the current recognition mode.")
     if name != BASELINE and not override and not (model.metrics or {}).get("beats_baseline"):
         raise HTTPException(409, "This model has not passed the baseline comparison. An audited override is required.")
     return serialize(enqueue(db, "promote", f"Activate {name}", {"model": name, "override": override}, admin.username))

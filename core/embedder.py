@@ -89,8 +89,7 @@ class FaceEmbedder(BaseFaceEmbedder):
     ----------
     weights_path : Path | None
         Optional path to fine-tuned/ArcFace-trained ``.pth`` weights.
-        Falls back to ``settings.model_path`` and, if that is unset, to the
-        off-the-shelf VGGFace2 pretrained weights.
+        Falls back to the verified local VGGFace2 baseline file.
     device : torch.device | None
         Inference device; defaults to ``settings.device`` resolution.
     detector : BaseFaceDetector | None

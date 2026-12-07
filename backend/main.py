@@ -29,7 +29,7 @@ from .models import ModelVersion
 from .queue import mark_orphans, supervise
 from .routers import admin, attendance, auth, datasets, health, jobs, kiosk, models, recognition, users
 from .routers import settings as settings_router
-from .runtime import BASELINE, encryption, runtime
+from .runtime import BASELINE, active_model, encryption, runtime
 from .security import signing_secret
 
 logging.basicConfig(level=getattr(logging, settings.log_level.upper(), logging.INFO))
@@ -48,7 +48,9 @@ async def lifespan(app: FastAPI):
         with SessionLocal.begin() as db:
             runtime(db)
             if db.query(ModelVersion).filter_by(name=BASELINE).first() is None:
-                db.add(ModelVersion(name=BASELINE, checkpoint_path=settings.model_path or None))
+                db.add(ModelVersion(name=BASELINE, checkpoint_path=settings.model_path if settings.model_path and not settings.mock_ml else None))
+                db.flush()
+            active_model(db)
         logger.info("VisiTrack API started (env=%s)", settings.env)
         mark_orphans()
         queue_task = asyncio.create_task(supervise())

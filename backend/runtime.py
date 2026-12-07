@@ -12,7 +12,8 @@ from core.config import settings
 from .clock import local_zone
 from .models import AppState, ModelVersion
 
-BASELINE = "visitrack-mock" if settings.mock_ml else settings.model_version
+MOCK_BASELINE = "visitrack-mock"
+BASELINE = MOCK_BASELINE if settings.mock_ml else settings.model_version
 
 
 class RuntimeSettings(BaseModel):
@@ -56,12 +57,18 @@ def runtime(db: Session) -> RuntimeSettings:
     return RuntimeSettings.model_validate(row.value if row else {})
 
 
+def model_is_mock(model: ModelVersion) -> bool:
+    return model.name == MOCK_BASELINE or bool((model.metrics or {}).get("synthetic"))
+
+
 def active_model(db: Session) -> ModelVersion:
     row = db.get(AppState, "model")
     name = row.value["name"] if row else BASELINE
     model = db.query(ModelVersion).filter_by(name=name).one_or_none()
     if model is None:
         raise RuntimeError(f"The active model {name} is missing from the registry.")
+    if model_is_mock(model) != settings.mock_ml:
+        raise RuntimeError("The active model is from a different recognition mode. Use a separate data directory.")
     return model
 
 

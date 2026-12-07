@@ -11,8 +11,7 @@ model — no evaluation dataset has been run through the pipeline in this
 repo. To actually calibrate:
 
     python -m evaluation.calibration \
-        --gallery-dir /path/to/enrolled_users \
-        --probe-dir   /path/to/held_out_probe_images \
+        --data-dir /path/to/identity-folders \
         --out         evaluation/results/calibration.json
 
 which will embed every image with the real `FaceEmbedder`, build genuine
@@ -118,11 +117,8 @@ def calibrate(
     ----------
     genuine_scores, impostor_scores : np.ndarray
         Cosine similarities for same-identity and different-identity pairs.
-    target : {"eer"}
-        Strategy for picking the recommended threshold. Currently only EER
-        (equal-error-rate point) is implemented; a deployment that cares
-        much more about one error type than the other should instead pick
-        an explicit operating point off the returned FAR/FRR arrays.
+    target : {"eer", "far"}
+        Select the closest EER point or limit empirical false acceptance to target_far.
     """
     thresholds, far, frr = compute_far_frr(genuine_scores, impostor_scores)
     auc = compute_roc_auc(genuine_scores, impostor_scores)

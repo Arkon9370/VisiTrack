@@ -7,11 +7,7 @@ Recognition" (CVPR 2019). This is a standard, textbook implementation used
 during *training only* (it replaces the final classification layer);
 inference still just runs the backbone up to the 512-D embedding.
 
-This module has NOT been exercised on a real dataset in this repo — no
-GPU/dataset was available in this environment. It is provided as a real,
-importable, unit-testable (via shape checks) building block for
-`training/train.py`, so a training run with `--loss arcface` is a config
-flag away rather than something to build from scratch.
+Select `loss: arcface` in the training YAML or in the web run form.
 """
 
 from __future__ import annotations

@@ -176,6 +176,8 @@ def preprocess(
     emit: Callable[[dict], None] = lambda _: None,
 ) -> dict:
     meta = metadata(root)
+    if meta.get("mock_aligned", mock) != mock:
+        raise ValueError("Create a separate dataset when switching between mock and real preprocessing.")
     detector = None if mock else get_detector()
     rejected = Counter(invalid_image=meta["rejected"].get("invalid_image", 0))
     digests: set[str] = set()

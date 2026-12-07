@@ -49,6 +49,9 @@ def dispatch(job_id: str, attempt: str) -> int:
                 raise Cancelled
             if "progress" in event:
                 row.progress = max(0.0, min(1.0, float(event["progress"])))
+        if event.get("event") == "epoch":
+            validation = {k: v for k, v in event["validation"].items() if k not in {"thresholds", "far", "frr"}}
+            event = {**event, "validation": validation}
         with (directory / "events.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(event, allow_nan=False) + "\n")
         if event.get("event"):
