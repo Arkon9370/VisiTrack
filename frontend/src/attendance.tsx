@@ -47,7 +47,7 @@ export function Dashboard() {
                   <CartesianGrid vertical={false} stroke="var(--border)" />
                   <XAxis dataKey="status" stroke="var(--muted)" fontSize={11} /><YAxis stroke="var(--muted)" allowDecimals={false} />
                   <Tooltip contentStyle={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--ink)' }} />
-                  <Bar dataKey="count" fill="var(--accent)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="count" fill="var(--accent)" radius={[4, 4, 0, 0]} isAnimationActive={false} />
                 </BarChart></ResponsiveContainer>
               </div>}
             </Card>

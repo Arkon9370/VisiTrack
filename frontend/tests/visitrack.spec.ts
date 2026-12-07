@@ -3,7 +3,9 @@ import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 test('first run, webcam enrollment, kiosk, exports, jobs and themes', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto('/')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await expect(page.getByRole('heading', { name: 'Create your admin account' })).toBeVisible()
   await page.getByLabel('Username').fill('operator')
   await page.getByLabel('Password').fill('password-for-test-only')
@@ -59,6 +61,9 @@ test('first run, webcam enrollment, kiosk, exports, jobs and themes', async ({ p
   await page.getByRole('button', { name: 'Confirm stop' }).click()
   await expect(page.getByRole('button', { name: 'Resume run' })).toBeVisible()
 
+  const dismissToast = page.getByRole('button', { name: 'Dismiss notification' })
+  if (await dismissToast.isVisible()) await dismissToast.click()
+
   const screens = [
     ['Overview', 'Attendance overview'], ['People', 'People'], ['Reports', 'Attendance reports'],
     ['Activity logs', 'Activity logs'], ['Datasets', 'Datasets'], ['Training', 'Training and jobs'],
@@ -90,6 +95,8 @@ test('first run, webcam enrollment, kiosk, exports, jobs and themes', async ({ p
     for (const [nav, heading] of screens) {
       await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: nav, exact: true }).click()
       await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+      await expect(page.getByText('Loading…', { exact: true })).toHaveCount(0)
+      await expect(page.getByRole('alert')).toHaveCount(0)
     }
     await page.getByRole('link', { name: 'Overview', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Recognition attempts' })).toBeVisible()
