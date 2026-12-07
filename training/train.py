@@ -1,220 +1,307 @@
-"""
-training/train.py
-------------------
-Fine-tuning entry point for the FaceNet backbone, supporting two loss
-options selected via --loss:
-
-    cross_entropy   (the original project's approach — label-smoothed CE
-                      on a softmax classification head)
-    arcface         (angular-margin metric learning — training/losses.py)
-
-Identity-aware split
----------------------
-`torchvision.datasets.ImageFolder` gives images grouped by identity
-subfolder. A naive random split can put different images of the SAME
-identity in both train and validation, which invalidates verification-style
-evaluation (the model can "recognise" a validation image partly because it
-saw a near-duplicate during training). `_identity_aware_split` instead
-splits at the *identity* level: some identities are held out entirely,
-so validation measures generalisation to faces not trained on and can be
-combined with evaluation/calibration.py for verification metrics on the
-held-out split.
-
-This script is provided as complete, runnable code but has NOT been
-executed against a real dataset in this environment (no GPU / dataset
-available here). Do not trust any metric until you actually run it and
-inspect evaluation/results/.
-"""
+"""Fine-tune and evaluate an embedding model on identity-disjoint data."""
 
 from __future__ import annotations
 
 import argparse
-import logging
+import copy
+import io
+import json
+import os
+import platform
 import random
+import subprocess
+from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
+from time import perf_counter
 
-import torch
-import torch.nn as nn
-from facenet_pytorch import InceptionResnetV1, training
-from torch.utils.data import DataLoader, Subset
-from torchvision import datasets, transforms
-from tqdm import tqdm
+import numpy as np
+import yaml
+from PIL import Image
+from pydantic import BaseModel, Field, model_validator
 
-from .losses import ArcFaceLoss
+from backend.runtime import unseal
+from core.device import device_name
+from evaluation.protocols import baseline_wins, issue_metrics
 
-logger = logging.getLogger(__name__)
-
-_TRAIN_TRANSFORMS = transforms.Compose(
-    [
-        transforms.Resize((160, 160)),
-        transforms.RandomHorizontalFlip(),
-        transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.1),
-        transforms.ToTensor(),
-        transforms.Normalize(mean=[0.5, 0.5, 0.5], std=[0.5, 0.5, 0.5]),
-    ]
-)
-
-_EVAL_TRANSFORMS = transforms.Compose(
-    [
-        transforms.Resize((160, 160)),
-        transforms.ToTensor(),
-        transforms.Normalize(mean=[0.5, 0.5, 0.5], std=[0.5, 0.5, 0.5]),
-    ]
-)
+from .data import import_items, metadata, preprocess, split_samples, write_json
 
 
-def _identity_aware_split(dataset: datasets.ImageFolder, val_fraction: float, seed: int) -> tuple[Subset, Subset]:
-    """Hold out whole identities for validation rather than random images."""
-    identities = list(range(len(dataset.classes)))
-    rng = random.Random(seed)
-    rng.shuffle(identities)
-    n_val_identities = max(1, int(len(identities) * val_fraction))
-    val_identity_set = set(identities[:n_val_identities])
+class RunConfig(BaseModel):
+    dataset: Path | None = None
+    output: Path = Path("runs/local")
+    smoke: bool = False
+    epochs: int = Field(default=8, ge=1, le=500)
+    batch_size: int = Field(default=8, ge=2, le=256)
+    lr: float = Field(default=0.0003, gt=0, le=0.1)
+    loss: str = Field(default="arcface", pattern="^(ce|arcface)$")
+    margin: float = Field(default=0.35, ge=0, le=1)
+    scale: float = Field(default=32, gt=0, le=128)
+    head_epochs: int = Field(default=1, ge=0, le=100)
+    late_epochs: int = Field(default=2, ge=0, le=100)
+    warmup_epochs: int = Field(default=1, ge=0, le=100)
+    patience: int = Field(default=4, ge=1, le=100)
+    val_fraction: float = Field(default=0.2, ge=0.1, le=0.5)
+    distillation: float = Field(default=0.25, ge=0, le=10)
+    augmentation: bool = True
+    mixed_precision: bool = False
+    seed: int = Field(default=42, ge=0, le=2**32 - 1)
+    images_per_identity: int = Field(default=20, ge=2, le=100)
+    resume: bool = False
 
-    train_idx, val_idx = [], []
-    for i, (_, label) in enumerate(dataset.samples):
-        (val_idx if label in val_identity_set else train_idx).append(i)
-
-    logger.info(
-        "Identity-aware split: %d/%d identities held out for validation (%d train samples, %d val samples)",
-        n_val_identities,
-        len(identities),
-        len(train_idx),
-        len(val_idx),
-    )
-    return Subset(dataset, train_idx), Subset(dataset, val_idx)
+    @model_validator(mode="after")
+    def check_dataset(self) -> RunConfig:
+        if not self.smoke and self.dataset is None:
+            raise ValueError("Select a preprocessed training dataset")
+        return self
 
 
-def fine_tune(
-    data_dir: Path,
-    output_path: Path,
-    loss_type: str = "cross_entropy",
-    epochs: int = 5,
-    batch_size: int = 32,
-    lr: float = 1e-4,
-    weight_decay: float = 0.0,
-    val_fraction: float = 0.15,
-    num_workers: int = 2,
-    seed: int = 42,
-    mixed_precision: bool = False,
+def synthetic_items():
+    rng = np.random.default_rng(9)
+    for identity in range(8):
+        for number in range(5):
+            pattern = rng.integers(0, 256, (16, 16, 3), dtype=np.uint8)
+            pattern[:, :, identity % 3] = np.clip(
+                pattern[:, :, identity % 3].astype(int) // 2 + identity * 16, 0, 255,
+            )
+            buffer = io.BytesIO()
+            Image.fromarray(pattern).resize((160, 160)).save(buffer, format="PNG")
+            yield str(identity), f"{number}.png", buffer.getvalue(), {"generated": True}
+
+
+def _git_revision() -> str | None:
+    try:
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def _save(torch, data, filename: Path) -> None:
+    partial = filename.with_suffix(".tmp")
+    torch.save(data, partial)
+    os.replace(partial, filename)
+
+
+def _cap(rows: list[dict], identities: list[str], cap: int) -> list[dict]:
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row["identity"]].append(row)
+    return [row for identity in identities for row in groups[identity][:cap]]
+
+
+def run(
+    config: RunConfig, emit: Callable[[dict], None] = lambda _: None, check: Callable[[], None] = lambda: None,
 ) -> dict:
-    torch.manual_seed(seed)
-    random.seed(seed)
+    try:
+        import torch
+        from torch import nn
+        from torch.nn import functional as F
+        from torch.utils.data import DataLoader, Dataset
+        from torchvision import transforms
+    except (ImportError, RuntimeError) as exc:
+        raise RuntimeError("Install the ML requirements before starting training") from exc
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    logger.info("Fine-tuning on %s with loss=%s", device, loss_type)
+    from .losses import ArcMarginProduct
+    from .network import SmokeBackbone
 
-    full_dataset = datasets.ImageFolder(str(data_dir), transform=_TRAIN_TRANSFORMS)
-    num_classes = len(full_dataset.classes)
-    train_subset, val_subset = _identity_aware_split(full_dataset, val_fraction, seed)
+    output = config.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    checkpoint = output / "resume.pth"
+    if checkpoint.exists() and not config.resume:
+        raise ValueError("This run directory already has a checkpoint. Resume it or select another output directory.")
+    root = config.dataset
+    if config.smoke:
+        torch.set_num_threads(1)
+        root = output / "synthetic"
+        if not root.exists():
+            import_items(root, "Generated smoke dataset", "synthetic", "", synthetic_items())
+            preprocess(root, mock=True)
+    if root is None:
+        raise ValueError("Select a preprocessed dataset")
+    meta = metadata(root)
+    if meta["purpose"] != "training" or not meta.get("preprocessed"):
+        raise ValueError("Choose a preprocessed training dataset. LFW is evaluation-only.")
+    if meta.get("mock_aligned") and not config.smoke:
+        raise ValueError("Mock crops are reserved for synthetic runs.")
+    rows = [row for row in meta["samples"] if row.get("aligned")]
+    split = split_samples(rows, config.seed, config.val_fraction)
+    train_rows = _cap(rows, split["train"], config.images_per_identity)
+    val_rows = _cap(rows, split["val"], min(30, config.images_per_identity))
+    test_rows = _cap(rows, split["test"], min(30, config.images_per_identity))
+    class_index = {label: i for i, label in enumerate(split["train"])}
+    random.seed(config.seed)
+    np.random.seed(config.seed)
+    torch.manual_seed(config.seed)
+    device = "cpu" if config.smoke else device_name(torch)
+    use_bf16 = config.mixed_precision and device == "cuda" and torch.cuda.is_bf16_supported()
 
-    train_loader = DataLoader(
-        train_subset,
-        batch_size=batch_size,
-        shuffle=True,
-        num_workers=num_workers,
-        collate_fn=training.collate_fn,
-        pin_memory=device.type == "cuda",
-    )
+    eval_transform = transforms.Compose([transforms.ToTensor(), transforms.Lambda(lambda x: (x * 255 - 127.5) / 128)])
+    train_transform = transforms.Compose([
+        transforms.RandomHorizontalFlip(), transforms.ColorJitter(brightness=0.18, contrast=0.15),
+        eval_transform,
+    ]) if config.augmentation else eval_transform
 
-    backbone = InceptionResnetV1(pretrained="vggface2", classify=False).to(device)
+    class Images(Dataset):
+        def __init__(self, samples: list[dict], transform) -> None:
+            self.samples, self.transform = samples, transform
 
-    if loss_type == "cross_entropy":
-        head = nn.Linear(512, num_classes).to(device)
-        criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
-        params = list(backbone.parameters()) + list(head.parameters())
+        def __len__(self) -> int:
+            return len(self.samples)
 
-        def compute_loss(imgs, labels):
-            embeddings = backbone(imgs)
-            logits = head(embeddings)
-            return criterion(logits, labels)
+        def __getitem__(self, index: int):
+            row = self.samples[index]
+            with Image.open(io.BytesIO(unseal((root / row["aligned"]).read_bytes()))) as image:
+                return self.transform(image.convert("RGB")), class_index.get(row["identity"], -1)
 
-    elif loss_type == "arcface":
-        arcface = ArcFaceLoss(in_features=512, out_features=num_classes).to(device)
-        params = list(backbone.parameters()) + list(arcface.parameters())
-
-        def compute_loss(imgs, labels):
-            embeddings = backbone(imgs)
-            return arcface(embeddings, labels)
-
+    if config.smoke:
+        model = SmokeBackbone()
     else:
-        raise ValueError(f"Unknown loss_type: {loss_type!r}. Use 'cross_entropy' or 'arcface'.")
+        from core.embedder import FaceEmbedder
 
-    optimizer = torch.optim.Adam(params, lr=lr, weight_decay=weight_decay)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
-    scaler = torch.cuda.amp.GradScaler(enabled=mixed_precision and device.type == "cuda")
+        model = FaceEmbedder().model
+    model.to(device)
+    baseline = copy.deepcopy(model).eval().requires_grad_(False)
+    head = (
+        ArcMarginProduct(512, len(class_index), s=config.scale, m=config.margin)
+        if config.loss == "arcface" else nn.Linear(512, len(class_index))
+    ).to(device)
+    late_prefix = ("block8", "repeat_3", "last_linear", "last_bn", "projection")
+    late, early = [], []
+    for name, param in model.named_parameters():
+        (late if name.startswith(late_prefix) else early).append(param)
+    optimizer = torch.optim.AdamW([
+        {"params": head.parameters(), "lr": config.lr},
+        {"params": late, "lr": config.lr / 5},
+        {"params": early, "lr": config.lr / 20},
+    ])
+    total_epochs = config.epochs
 
-    best_loss = float("inf")
-    history = []
-    for epoch in range(1, epochs + 1):
-        backbone.train()
-        running_loss, total = 0.0, 0
-        bar = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs}", unit="batch")
-        for imgs, labels in bar:
-            imgs, labels = imgs.to(device), labels.to(device)
-            optimizer.zero_grad()
-            with torch.cuda.amp.autocast(enabled=mixed_precision and device.type == "cuda"):
-                loss = compute_loss(imgs, labels)
-            scaler.scale(loss).backward()
-            scaler.step(optimizer)
-            scaler.update()
+    def schedule(epoch: int) -> float:
+        if epoch < config.warmup_epochs:
+            return (epoch + 1) / max(1, config.warmup_epochs)
+        return max(0.1, 1 - (epoch - config.warmup_epochs) / max(1, total_epochs - config.warmup_epochs))
 
-            running_loss += loss.item() * imgs.size(0)
-            total += imgs.size(0)
-            bar.set_postfix(loss=f"{loss.item():.4f}")
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, schedule)
 
-        epoch_loss = running_loss / max(total, 1)
+    def metrics(network, samples: list[dict], protocol: str) -> dict:
+        loader = DataLoader(Images(samples, eval_transform), batch_size=config.batch_size)
+        vectors = []
+        network.eval()
+        with torch.inference_mode():
+            for images, _labels in loader:
+                check()
+                vectors.extend(network(images.to(device)).cpu().numpy())
+        return issue_metrics([row["identity"] for row in samples], vectors, protocol)
+
+    training_config = config.model_dump(mode="json", exclude={"resume", "epochs"})
+    original = output / "run_config.json"
+    start, stale, best_eer, best_auc = 0, 0, float("inf"), -1.0
+    if config.resume:
+        if not checkpoint.exists() or not original.exists():
+            raise ValueError("No complete training checkpoint exists to resume")
+        stored = json.loads(original.read_text())
+        if stored["config"] != training_config or stored["dataset_hash"] != meta["hash"] or stored["split"] != split:
+            raise ValueError("Resume requires the original dataset, split and training configuration.")
+        saved = torch.load(checkpoint, map_location=device, weights_only=True)
+        model.load_state_dict(saved["model"])
+        head.load_state_dict(saved["head"])
+        optimizer.load_state_dict(saved["optimizer"])
+        scheduler.load_state_dict(saved["scheduler"])
+        start, stale, best_eer, best_auc = saved["epoch"], saved["stale"], saved["eer"], saved["auc"]
+    else:
+        write_json(original, {"config": training_config, "dataset_hash": meta["hash"], "split": split,
+                              "git_commit": _git_revision(), "device": device, "torch": str(torch.__version__),
+                              "python": platform.python_version(), "platform": platform.platform(),
+                              "mixed_precision_used": use_bf16})
+    val_baseline = metrics(baseline, val_rows, "validation identities")
+    test_baseline = metrics(baseline, test_rows, "test identities")
+    emit({"event": "baseline", "validation": val_baseline, "test": test_baseline})
+
+    for epoch in range(start, config.epochs):
+        since = perf_counter()
+        torch.manual_seed(config.seed + epoch)
+        for parameter in late:
+            parameter.requires_grad_(epoch >= config.head_epochs)
+        for parameter in early:
+            parameter.requires_grad_(epoch >= config.head_epochs + config.late_epochs)
+        model.train(epoch >= config.head_epochs)
+        for module in model.modules():
+            if isinstance(module, nn.modules.batchnorm._BatchNorm):
+                module.eval()
+        head.train()
+        loader = DataLoader(Images(train_rows, train_transform), batch_size=config.batch_size, shuffle=True)
+        total_loss, correct, seen = 0.0, 0, 0
+        for images, target in loader:
+            check()
+            images, target = images.to(device), target.to(device)
+            optimizer.zero_grad(set_to_none=True)
+            with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                embedding = model(images)
+                logits = head(embedding, target) if config.loss == "arcface" else head(embedding)
+                loss = F.cross_entropy(logits, target)
+                if config.distillation and epoch >= config.head_epochs:
+                    with torch.no_grad():
+                        teacher = baseline(images)
+                    loss = loss + config.distillation * (1 - F.cosine_similarity(embedding, teacher)).mean()
+            loss.backward()
+            nn.utils.clip_grad_norm_([*model.parameters(), *head.parameters()], 5)
+            optimizer.step()
+            total_loss += loss.item() * len(target)
+            correct += int((logits.argmax(1) == target).sum())
+            seen += len(target)
+        validation = metrics(model, val_rows, "validation identities")
+        candidate = (validation["eer"], -validation["roc_auc"])
+        if candidate < (best_eer, -best_auc):
+            best_eer, best_auc, stale = validation["eer"], validation["roc_auc"], 0
+            _save(torch, model.state_dict(), output / "best.pth")
+        else:
+            stale += 1
+        elapsed = perf_counter() - since
+        record = {
+            "event": "epoch", "epoch": epoch + 1, "progress": (epoch + 1) / config.epochs,
+            "loss": total_loss / seen, "accuracy": correct / seen, "lr": optimizer.param_groups[0]["lr"],
+            "images_per_second": seen / elapsed, "eta_seconds": elapsed * (config.epochs - epoch - 1),
+            "validation": validation, "baseline_eer": val_baseline["eer"],
+        }
         scheduler.step()
-        history.append({"epoch": epoch, "train_loss": epoch_loss})
-        logger.info("Epoch %d/%d — train_loss: %.4f", epoch, epochs, epoch_loss)
+        _save(torch, {"epoch": epoch + 1, "model": model.state_dict(), "head": head.state_dict(),
+                      "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),
+                      "eer": best_eer, "auc": best_auc, "stale": stale}, checkpoint)
+        with (output / "metrics.jsonl").open("a", encoding="utf-8") as log:
+            log.write(json.dumps(record, allow_nan=False) + "\n")
+        emit(record)
+        if stale >= config.patience:
+            break
+    model.load_state_dict(torch.load(output / "best.pth", map_location=device, weights_only=True))
+    test = metrics(model, test_rows, "test identities")
+    result = {"test": test, "baseline": test_baseline, "validation_baseline": val_baseline,
+              "eer_delta": test["eer"] - test_baseline["eer"],
+              "beats_baseline": baseline_wins(test, test_baseline), "synthetic": config.smoke,
+              "dataset_hash": meta["hash"], "git_commit": json.loads(original.read_text())["git_commit"],
+              "checkpoint": str(output / "best.pth")}
+    write_json(output / "result.json", result)
+    emit({"event": "result", "progress": 1, **result})
+    return result
 
-        if epoch_loss < best_loss:
-            best_loss = epoch_loss
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            torch.save(backbone.state_dict(), output_path)
-            logger.info("Checkpoint saved -> %s", output_path)
 
-    logger.info("Fine-tuning complete. Best train loss: %.4f", best_loss)
-    return {
-        "history": history,
-        "best_train_loss": best_loss,
-        "num_classes": num_classes,
-        "n_train_samples": len(train_subset),
-        "n_val_samples": len(val_subset),
-        "loss_type": loss_type,
-        "val_identities_held_out": True,
-    }
-
-
-def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Fine-tune VisiTrack's FaceNet backbone.")
-    parser.add_argument("--data_dir", type=Path, required=True)
-    parser.add_argument("--output", type=Path, default=Path("data/facenet_finetuned.pth"))
-    parser.add_argument("--loss", choices=["cross_entropy", "arcface"], default="cross_entropy")
-    parser.add_argument("--epochs", type=int, default=5)
-    parser.add_argument("--batch_size", type=int, default=32)
-    parser.add_argument("--lr", type=float, default=1e-4)
-    parser.add_argument("--weight_decay", type=float, default=0.0)
-    parser.add_argument("--val_fraction", type=float, default=0.15)
-    parser.add_argument("--num_workers", type=int, default=2)
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--mixed_precision", action="store_true")
-    return parser.parse_args()
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    if args.config is None and not args.smoke:
+        parser.error("Supply --config run.yaml or --smoke")
+    payload = yaml.safe_load(args.config.read_text()) if args.config else {"epochs": 1, "head_epochs": 0}
+    if args.smoke:
+        payload["smoke"] = True
+    if args.resume:
+        payload["resume"] = True
+    if args.output:
+        payload["output"] = args.output
+    run(RunConfig(**payload), lambda metric: print(json.dumps(metric, allow_nan=False), flush=True))
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s — %(message)s")
-    args = _parse_args()
-    fine_tune(
-        data_dir=args.data_dir,
-        output_path=args.output,
-        loss_type=args.loss,
-        epochs=args.epochs,
-        batch_size=args.batch_size,
-        lr=args.lr,
-        weight_decay=args.weight_decay,
-        val_fraction=args.val_fraction,
-        num_workers=args.num_workers,
-        seed=args.seed,
-        mixed_precision=args.mixed_precision,
-    )
+    main()

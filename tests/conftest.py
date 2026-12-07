@@ -28,7 +28,7 @@ def client(temp_data_dir):
     import sys
 
     for mod in list(sys.modules):
-        if mod == "core.config" or mod.startswith("backend."):
+        if mod == "core.config" or mod.startswith("backend.") or mod in {"training.data", "training.train", "core.embedder", "core.detector", "core.device"}:
             del sys.modules[mod]
 
     from fastapi.testclient import TestClient

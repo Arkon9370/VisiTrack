@@ -5,6 +5,7 @@ import io
 import shutil
 from collections import Counter
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -13,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from core.config import settings
+from core.embedder import weights_file
 
 from ..clock import day_bounds, local_zone, utc_now
 from ..db import get_db
@@ -161,6 +163,7 @@ def system(db: Session = Depends(get_db)) -> dict:
             vram = torch.cuda.get_device_properties(0).total_memory
     return {
         "model": model.name, "threshold": match_threshold(model, config), "timezone": config.timezone,
+        "weights_ready": settings.mock_ml or (bool(model.checkpoint_path) and Path(model.checkpoint_path or "").is_file()) or weights_file().is_file(),
         "mock": settings.mock_ml, "ml_available": ml_stack_available(), "device": device,
         "free_bytes": disk.free, "disk_total_bytes": disk.total, "python": platform.python_version(),
         "platform": platform.system(), "available_ram_bytes": ram, "vram_bytes": vram,

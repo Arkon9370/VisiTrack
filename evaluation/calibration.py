@@ -56,6 +56,10 @@ class CalibrationResult:
             "eer": self.eer,
             "eer_threshold": self.eer_threshold,
             "recommended_threshold": self.recommended_threshold,
+            "tar_at_far_1e2": max(1 - frr for far, frr in zip(self.far, self.frr, strict=True) if far <= 0.01),
+            "tar_at_far_1e3": max(1 - frr for far, frr in zip(self.far, self.frr, strict=True) if far <= 0.001),
+            "operating_far": self.far[self.thresholds.index(self.recommended_threshold)],
+            "operating_frr": self.frr[self.thresholds.index(self.recommended_threshold)],
             "n_genuine_pairs": self.n_genuine_pairs,
             "n_impostor_pairs": self.n_impostor_pairs,
         }
@@ -74,29 +78,25 @@ def compute_far_frr(
     if len(genuine_scores) == 0 or len(impostor_scores) == 0:
         raise ValueError("Need at least one genuine and one impostor score to calibrate.")
 
-    lo = float(min(genuine_scores.min(), impostor_scores.min()))
-    hi = float(max(genuine_scores.max(), impostor_scores.max()))
-    thresholds = np.linspace(lo, hi, n_thresholds)
-
-    far = np.array([(impostor_scores >= t).mean() for t in thresholds])
-    frr = np.array([(genuine_scores < t).mean() for t in thresholds])
+    genuine = np.sort(np.asarray(genuine_scores, dtype=np.float64))
+    impostor = np.sort(np.asarray(impostor_scores, dtype=np.float64))
+    points = np.unique(np.concatenate((genuine, impostor)))
+    if not np.isfinite(points).all():
+        raise ValueError("Verification scores must be finite")
+    thresholds = np.append(points, np.nextafter(points[-1], np.inf))
+    far = 1 - np.searchsorted(impostor, thresholds, side="left") / len(impostor)
+    frr = np.searchsorted(genuine, thresholds, side="left") / len(genuine)
     return thresholds, far, frr
 
 
 def compute_roc_auc(genuine_scores: np.ndarray, impostor_scores: np.ndarray) -> float:
-    """
-    ROC-AUC via the Mann-Whitney U statistic (rank-based), which is exact
-    and avoids needing scikit-learn as a hard dependency.
-    AUC = P(genuine_score > impostor_score) for a random genuine/impostor pair.
-    """
-    n_g, n_i = len(genuine_scores), len(impostor_scores)
-    if n_g == 0 or n_i == 0:
+    """Return the probability that a genuine pair outranks an impostor, with half credit for ties."""
+    if not len(genuine_scores) or not len(impostor_scores):
         return float("nan")
-    combined = np.concatenate([genuine_scores, impostor_scores])
-    ranks = np.argsort(np.argsort(combined)) + 1  # average-free rank (ties not deduped, adequate here)
-    rank_sum_genuine = ranks[:n_g].sum()
-    auc = (rank_sum_genuine - n_g * (n_g + 1) / 2) / (n_g * n_i)
-    return float(auc)
+    negatives = np.sort(impostor_scores)
+    left = np.searchsorted(negatives, genuine_scores, side="left")
+    right = np.searchsorted(negatives, genuine_scores, side="right")
+    return float(np.mean((left + right) / (2 * len(negatives))))
 
 
 def find_eer(thresholds: np.ndarray, far: np.ndarray, frr: np.ndarray) -> tuple[float, float]:
@@ -111,6 +111,7 @@ def calibrate(
     genuine_scores: np.ndarray,
     impostor_scores: np.ndarray,
     target: str = "eer",
+    target_far: float = 0.01,
 ) -> CalibrationResult:
     """
     Parameters
@@ -127,7 +128,11 @@ def calibrate(
     auc = compute_roc_auc(genuine_scores, impostor_scores)
     eer, eer_threshold = find_eer(thresholds, far, frr)
 
-    if target != "eer":
+    if target == "eer":
+        recommended = eer_threshold
+    elif target == "far" and 0 <= target_far <= 1:
+        recommended = float(thresholds[np.flatnonzero(far <= target_far)[0]])
+    else:
         raise ValueError(f"Unsupported calibration target: {target}")
 
     return CalibrationResult(
@@ -137,7 +142,7 @@ def calibrate(
         roc_auc=auc,
         eer=eer,
         eer_threshold=eer_threshold,
-        recommended_threshold=eer_threshold,
+        recommended_threshold=recommended,
         n_genuine_pairs=len(genuine_scores),
         n_impostor_pairs=len(impostor_scores),
     )

@@ -168,3 +168,22 @@ class FaceCrop(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     image: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    kind: Mapped[str] = mapped_column(String, index=True)
+    status: Mapped[str] = mapped_column(String, default="queued", index=True)
+    name: Mapped[str] = mapped_column(String)
+    actor: Mapped[str] = mapped_column(String)
+    params: Mapped[dict] = mapped_column(JSON)
+    result: Mapped[dict | None] = mapped_column(JSON)
+    progress: Mapped[float] = mapped_column(Float, default=0)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
+    started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    log_path: Mapped[str] = mapped_column(String)
+    error: Mapped[str | None] = mapped_column(String)
+    attempt: Mapped[str | None] = mapped_column(String)

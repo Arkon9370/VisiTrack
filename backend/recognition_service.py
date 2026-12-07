@@ -84,8 +84,25 @@ def crop_bytes(crop) -> bytes:
     return stream.getvalue()
 
 
+@lru_cache(maxsize=2)
+def _smoke_model(checkpoint: str):
+    import torch
+
+    from training.network import SmokeBackbone
+
+    network = SmokeBackbone()
+    network.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True))
+    return network.eval()
+
+
 def embed_crop(crop, model: ModelVersion) -> np.ndarray:
-    if settings.mock_ml:
+    if settings.mock_ml and model.checkpoint_path:
+        import torch
+
+        values = (np.asarray(crop, dtype=np.float32).transpose(2, 0, 1) - 127.5) / 128
+        with torch.inference_mode():
+            vec = _smoke_model(model.checkpoint_path)(torch.from_numpy(values).unsqueeze(0))[0].numpy()
+    elif settings.mock_ml:
         thumbnail = np.asarray(crop.resize((8, 8)), dtype=np.float32).reshape(-1) / 255
         vec = np.zeros(model.embedding_dim, dtype=np.float32)
         vec[:192] = thumbnail
@@ -123,6 +140,13 @@ def assess_and_embed(
     if crop is None or not report.quality_passed:
         return None, result, None
     return embed_crop(crop, model), result, crop_bytes(crop)
+
+
+def invalidate_gallery() -> None:
+    global _index, _index_key
+    with recognition_lock:
+        _index, _index_key = None, None
+        _owners.clear()
 
 
 def refresh_user(db: Session, user_id: str, model_name: str) -> None:

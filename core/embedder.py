@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import abc
 import logging
+from collections.abc import Callable
 from pathlib import Path
+from urllib.request import urlopen
 
 from PIL import Image
 
@@ -19,6 +21,42 @@ from .detector import BaseFaceDetector, FaceDetector
 from .device import device_name
 
 logger = logging.getLogger(__name__)
+
+
+BASELINE_FILENAME = "20180402-114759-vggface2.pt"
+BASELINE_SOURCE = (
+    "https://github.com/timesler/facenet-pytorch/releases/download/v2.2.9/"
+    + BASELINE_FILENAME
+)
+
+
+def weights_file() -> Path:
+    return settings.data_dir / "models" / BASELINE_FILENAME
+
+
+def prepare_weights(emit: Callable[[dict], None]) -> dict:
+    if settings.mock_ml:
+        return {"ready": True, "mock": True}
+    target = weights_file()
+    if target.is_file():
+        return {"ready": True, "size": target.stat().st_size}
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_suffix(".partial")
+    amount = 0
+    try:
+        with urlopen(BASELINE_SOURCE, timeout=20) as response, partial.open("wb") as handle:
+            length = int(response.headers.get("Content-Length", "0"))
+            while chunk := response.read(1024 * 1024):
+                handle.write(chunk)
+                amount += len(chunk)
+                emit({"event": "download", "downloaded_bytes": amount, "total_bytes": length,
+                      "progress": amount / length if length else 0})
+        if not amount or (length and length != amount):
+            raise OSError("The weight download was incomplete. Retry or install the file offline.")
+        partial.replace(target)
+    finally:
+        partial.unlink(missing_ok=True)
+    return {"ready": True, "size": amount}
 
 
 class BaseFaceEmbedder(abc.ABC):
@@ -73,7 +111,10 @@ class FaceEmbedder(BaseFaceEmbedder):
             device = torch.device(device_name(torch))
         self.device = device
 
-        self.model = InceptionResnetV1(pretrained=None if weights_path else "vggface2").to(self.device)
+        weights_path = weights_path or weights_file()
+        if not weights_path.is_file():
+            raise FileNotFoundError("Prepare the baseline model from System or install the official weights offline.")
+        self.model = InceptionResnetV1(pretrained=None).to(self.device)
         self.loaded_weights_path: str | None = None
         if weights_path:
             state = torch.load(weights_path, map_location=self.device, weights_only=True)

@@ -11,17 +11,21 @@ served at /docs (Swagger UI) and /redoc.
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 
-from core.config import settings
+from core.config import PACKAGE_ROOT, settings
 
 from .db import SessionLocal, init_db
 from .models import ModelVersion
-from .routers import admin, attendance, auth, health, kiosk, recognition, users
+from .queue import mark_orphans, supervise
+from .routers import admin, attendance, auth, datasets, health, jobs, kiosk, models, recognition, users
 from .routers import settings as settings_router
 from .runtime import BASELINE, encryption
 from .security import signing_secret
@@ -41,7 +45,14 @@ async def lifespan(app: FastAPI):
         if db.query(ModelVersion).filter_by(name=BASELINE).first() is None:
             db.add(ModelVersion(name=BASELINE, checkpoint_path=settings.model_path or None))
     logger.info("VisiTrack API started (env=%s)", settings.env)
-    yield
+    mark_orphans()
+    queue_task = asyncio.create_task(supervise())
+    try:
+        yield
+    finally:
+        queue_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await queue_task
 
 
 app = FastAPI(
@@ -67,6 +78,26 @@ app.include_router(recognition.router)
 app.include_router(attendance.router)
 app.include_router(kiosk.router)
 app.include_router(settings_router.router)
+app.include_router(datasets.router)
+app.include_router(jobs.router)
+app.include_router(models.router)
+
+
+frontend = PACKAGE_ROOT / "frontend" / "dist"
+if (frontend / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=frontend / "assets"), name="web-assets")
+
+
+@app.get("/{path:path}", include_in_schema=False)
+def spa(path: str):
+    if path.startswith(("api/", "assets/")):
+        raise HTTPException(404, "Route not found")
+    if (frontend / "index.html").is_file():
+        return FileResponse(frontend / "index.html", headers={"Cache-Control": "no-cache"})
+    return HTMLResponse(
+        "<h1>VisiTrack web app is not built</h1><p>Run visitrack serve to build and open the app.</p>",
+        status_code=503,
+    )
 
 
 def main() -> None:  # pragma: no cover

@@ -40,7 +40,7 @@ def _action(action: str) -> str:
 def start(action: str, request: Request, db: Session = Depends(get_db)) -> dict:
     token, state = new_capture(peer(request), _action(action))
     config = runtime(db)
-    return {"token": token, "challenge": state.challenge if config.liveness else None, "fps": config.frame_rate}
+    return {"token": token, "challenge": state.challenge if config.liveness else None, "fps": config.frame_rate, "timezone": config.timezone}
 
 
 def process_frame(db: Session, event: str, token: str, host: str, data: bytes) -> RecognitionResult:

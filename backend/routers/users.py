@@ -44,6 +44,13 @@ def delete_user(
         user = db.get(User, user_id)
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
+        from training.data import dataset_root, delete_subject
+
+        from .datasets import ensure_no_jobs
+
+        ensure_no_jobs(db)
+        for manifest in dataset_root("0" * 32).parent.glob("*/meta.json"):
+            delete_subject(manifest.parent, user_id)
         model_name = active_model(db).name
         for table in (AttendanceEvent, AuthenticationEvent, FaceCrop):
             db.query(table).filter_by(user_id=user_id).delete()
