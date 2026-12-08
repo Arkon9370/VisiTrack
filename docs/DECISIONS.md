@@ -1,9 +1,26 @@
-# Decisions
+# Design decisions
 
-- **Editable laptop installation.** The CLI builds and serves the SPA from a checkout. There is no separate runtime frontend server and no workspace cloud dependency.
-- **SQLite and a single worker slot.** The API holds an exclusive local data-directory lock. SQL stores job state and the worker subprocess produces disk artifacts. A shared queue and enterprise identity provider belong to a future multi-device deployment.
-- **Conservative biometric defaults.** Enrollment records consent, crop retention is off by default and training use needs separate opt-in. The first admin is provisioned on loopback or through the local CLI.
-- **Data rights and evaluation.** Public dataset import uses user-supplied copies and official LFW pairs, with an optional user-directed Kaggle CLI import. No unverified mirror is bundled or configured. VGGFace2 pretraining overlap precludes independent evaluation on VGGFace2.
-- **Compatibility pins.** FaceNet’s dependency metadata constrains the ML stack. Mixed precision uses Torch’s unified autocast with BF16 when the CUDA device supports it. The smoke path uses a small deterministic CPU model.
-- **Model changes.** Publication requires held-out baseline comparison or an audited override. Activation and gallery write are transactional. Retained crops are required to re-embed.
-- **Retired Gradio.** JSON/CSV legacy metadata and attendance have an explicit import command. Legacy images and tensors need renewed consent and enrollment before use.
+This document records the implementation choices described in the project history and the constraints they impose.
+
+## Table of contents
+
+1. [Decision records](#decision-records)
+2. [Related documents](#related-documents)
+
+## Decision records
+
+| Decision | Implementation and consequence |
+| --- | --- |
+| Editable laptop installation | The CLI builds and serves the browser application from a checkout. The packaged frontend shares the API origin. |
+| SQLite and one worker slot | The API holds an exclusive local data-directory lock. SQL tracks jobs, and a local subprocess writes job artifacts. Multiple hosts need shared job coordination. |
+| Separate biometric consent choices | Enrollment records consent. Crop retention is off by default, and training use needs a separate opt-in. The first admin is provisioned on loopback or through the local CLI. |
+| Explicit dataset provenance | The application accepts lawful user-supplied copies, official LFW pairs, or user-directed Kaggle downloads. VGGFace2 pretraining overlap prevents an independent evaluation using VGGFace2. |
+| Compatibility pins | facenet-pytorch constrains the ML stack. The trainer uses PyTorch autocast with BF16 on CUDA devices that support it. The smoke test uses generated data and a small CPU model. |
+| Transactional model activation | Promotion requires a held-out baseline comparison or an audited override. Re-embedding relies on retained crops, and the model switch commits with the gallery update. |
+| Retire Gradio | The React interface replaced the retired Gradio application. The legacy import command handles JSON/CSV metadata and attendance. People imported without recorded consent need to enroll again. |
+
+## Related documents
+
+- [Architecture](ARCHITECTURE.md)
+- [Progress](PROGRESS.md)
+- [Training and verification](TRAINING.md)

@@ -1,14 +1,37 @@
 # Baseline audit
 
-The branch was clean at `60c95c7`. The host's default Python is 3.14 and the shell has no `python` command. After the restart interrupted installation, a fresh Python 3.11.18 virtual environment was created with uv and the original backend requirements installed. The original suite passed all 46 tests. Ruff passed. Starlette emitted one TestClient deprecation warning.
+This document records the state of the original branch and the findings that guided the first implementation pass.
 
-## Findings and implementation order
+## Table of contents
 
-1. The attendance ledger uses naive SQL timestamps populated from UTC, then compares them to naive calendar dates. Apply a UTC persistence adapter and derive day intervals from local midnights. Tests must include IST and both DST transitions.
-2. Anonymous requests can read people and attendance and enroll new identities. Protect administrative routes, add a first-admin flow, remove default signing credentials and rate-limit public actions.
-3. Recognition rebuilds its gallery and can compare incompatible model versions. Make the gallery version-specific, update it on mutations and preserve individual embeddings. Couple activation to a transactional gallery update.
-4. Legacy enrollment writes JSON, tensors, face files and CSV. Preserve a migration path and defer removal of the Gradio app until the web replacement works.
-5. Training applies training transforms to validation, ranks checkpoints by train loss and trains on full resized photos. Preprocess once, use identity-disjoint evaluation, compare to the pretrained baseline and publish resumable job artifacts.
-6. Build the SPA and verify the local flows with mock recognition before validating packaging and documenting deployment.
+1. [Baseline verification](#baseline-verification)
+2. [Findings](#findings)
+3. [Outstanding verification](#outstanding-verification)
+4. [Related documents](#related-documents)
 
-Existing SQLite databases and legacy data need upgrades without inventing consent. Real camera quality, spoofing resistance, verification metrics, platform portability and Docker require separate verification. Dataset availability does not establish permission to train or deploy.
+## Baseline verification
+
+At commit `60c95c7` the working tree was clean. The host defaulted to Python 3.14 and did not provide a `python` command. After an interrupted installation, the audit used a fresh Python 3.11.18 environment created with uv and the original backend requirements. All 46 original tests and Ruff passed. Starlette emitted a TestClient deprecation warning.
+
+## Findings
+
+| Area | Finding at the baseline | Follow-up scope |
+| --- | --- | --- |
+| Attendance time | Naive UTC timestamps were compared with naive local dates. | Add UTC persistence and explicit local calendar bounds, with IST and daylight-saving tests. |
+| Authorization | Anonymous clients could access people and attendance data and create enrollments. | Protect administrative routes, provision the first admin, remove default signing credentials, and limit kiosk traffic. |
+| Recognition | The recognition gallery was rebuilt on each request and could mix model versions. | Keep a model-specific gallery, update it incrementally, and activate replacements transactionally. |
+| Storage | The legacy application relied on JSON, CSV, tensors, and face files. | Preserve a migration path and retire Gradio after the replacement workflow. |
+| Training | Validation reused training transforms, input images were resized directly, and the candidate was ranked by training loss. | Preprocess once, separate identities across data splits, evaluate against baseline, and support resuming runs. |
+| Interfaces | The replacement SPA had yet to be verified. | Exercise the local workflows with a fake camera before validating installation and packaging. |
+
+These are historical findings. Current behavior and status are tracked in [Project progress](PROGRESS.md).
+
+## Outstanding verification
+
+Pretrained CPU and CUDA smoke tests and a physical-webcam enrollment and check-in were completed after the baseline. Physical-webcam check-out, production-dataset accuracy, spoof resistance, native Windows and macOS, Apple MPS, and an end-to-end Docker run are to be confirmed. Dataset availability and usage rights require separate checks.
+
+## Related documents
+
+- [Project status](../README.md#project-status)
+- [Project progress](PROGRESS.md)
+- [Operations verification](OPERATIONS.md#verification)

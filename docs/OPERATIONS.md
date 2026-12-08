@@ -1,5 +1,16 @@
 # Operations
 
+This document covers installation, hardware setup, maintenance, and the scope of verified deployment results.
+
+## Table of contents
+
+1. [Install and launch](#install-and-launch)
+2. [Setup and test variables](#setup-and-test-variables)
+3. [Upgrade and backups](#upgrade-and-backups)
+4. [Optional LAN and Docker](#optional-lan-and-docker)
+5. [Verification](#verification)
+6. [Related documents](#related-documents)
+
 ## Install and launch
 
 After creating a Python 3.10–3.12 virtual environment, activate it and install from the repository root.
@@ -19,9 +30,22 @@ visitrack serve
 
 The FaceNet package version pins Torch 2.2, Torchvision 0.17, NumPy below 2 and Pillow below 10.3. Check compatible wheels when changing Python or upgrading these packages. On NVIDIA systems recognition and training select CUDA when Torch reports it available. Apple MPS handles embedding and training when available. Detection uses CPU on Apple because the pinned Torchvision NMS path requires it. Set `DEVICE=cpu` to select CPU explicitly. The setup scripts select CPU or CUDA wheels on Linux and Windows. Use `VISITRACK_TORCH_INDEX` to override their selection. [facenet-pytorch 2.6.0](https://pypi.org/project/facenet-pytorch/2.6.0/)
 
-Use `visitrack doctor` for the resolved installation, GPU capability and weight path. Use **System → Download baseline weights** to download with progress once. For offline use, put the official release artifact `20180402-114759-vggface2.pt` under `VISITRACK_DATA_DIR/models/`. Its verified SHA-256 is `281cebca8662831adb987a874bdcb36e73f5b1c6dc5ee5878f305e985625d99b`. The running app uses the stored file. [Official release](https://github.com/timesler/facenet-pytorch/releases/tag/v2.2.9)
+Use `visitrack doctor` for the resolved installation, GPU capability and weight path. In **System**, select **Download baseline weights** to start a job with progress. For offline use, put the official release artifact `20180402-114759-vggface2.pt` under `VISITRACK_DATA_DIR/models/`. Its verified SHA-256 is `281cebca8662831adb987a874bdcb36e73f5b1c6dc5ee5878f305e985625d99b`. The running app uses the stored file. [Official release](https://github.com/timesler/facenet-pytorch/releases/tag/v2.2.9)
 
 The browser camera needs localhost or HTTPS. Allow camera access at the site prompt. If the camera remains unavailable, check the browser and OS camera privacy settings, close video-call apps, then choose the camera in **Settings**. On Linux under a VM or WSL, the browser must have access to the physical device.
+
+## Setup and test variables
+
+| Name | Required | Default | Description |
+| --- | --- | --- | --- |
+| `VISITRACK_PYTHON` | No | First supported interpreter found by the setup script | Selects an interpreter for virtual environment creation. |
+| `VISITRACK_TORCH_INDEX` | No | Selected by the platform script | Overrides the package index used to install Torch. |
+| `VISITRACK_TEST_PYTHON` | No | `python` | Python executable used by the Playwright test server. |
+| `VISITRACK_TEST_BROWSER` | No | Playwright's Chromium installation | Optional Chromium executable for the browser tests. |
+| `VISITRACK_TEST_JOB_DELAY` | No | `0` outside tests | Adds a delay to jobs in mock mode. The browser fixture sets it to four seconds. |
+| `VISITRACK_SCREENSHOTS` | No | Unset | Captures the two dashboard images in `docs/screenshots/` during the browser test. |
+| `TOP_K` | No | `5` | Parsed by the configuration module. Recognition scoring uses the persisted **Scoring strategy** and **Prototype count** settings. |
+| `REDIS_URL` | No | Local Redis URL | Parsed by the configuration module. The current queue uses SQL and a local subprocess. |
 
 ## Upgrade and backups
 
@@ -60,9 +84,9 @@ The first accepted frame took 2,973.0 ms on CPU and 6,055.5 ms on CUDA, includin
 
 Backend tests and the CPU synthetic smoke ran locally on Python 3.10, 3.11 and 3.12. The optional FAISS add/search/removal test passed with `faiss-cpu==1.8.0.post1` on Python 3.11. SQLite backup/restore, the launcher over HTTP and HTTPS, and Playwright enrollment, kiosk, exports and job cancellation also passed locally. CI workflows are configured to repeat the automated checks.
 
-A physical webcam, production dataset, LFW run, Apple MPS, Docker and Windows/macOS execution were unavailable for verification. Browser fake-camera results and repeated timings on one public image do not establish accuracy or live camera performance.
+A later session verified physical-webcam enrollment and kiosk check-in with the real CUDA model under WSL 2. The ledger entry matched the dashboard, report, and CSV export. Physical-webcam check-out, production-dataset accuracy, an official LFW run, Apple MPS, full Docker deployment, and native Windows and macOS execution are to be confirmed. The timings above cover one repeated public image.
 
-Regenerate theme screenshots from the virtual environment.
+Regenerate the historical theme screenshots from the virtual environment.
 
 ```bash
 cd frontend
@@ -72,4 +96,11 @@ npx playwright install chromium
 VISITRACK_SCREENSHOTS=1 npm run test:e2e
 ```
 
-The fake camera video is drawn at test time. The PNGs under `docs/screenshots` depict generated test records.
+The fake camera video is drawn at test time. The PNGs under `docs/screenshots` depict generated test records. The current documentation images under `docs/images` also use a demo instance.
+
+## Related documents
+
+- [Installation and setup](../README.md#installation-and-setup)
+- [Configuration](../README.md#configuration)
+- [Architecture](ARCHITECTURE.md)
+- [Privacy](../PRIVACY.md)

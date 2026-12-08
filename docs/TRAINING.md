@@ -1,10 +1,24 @@
 # Training and verification
 
-Prepare the official baseline weights in **System**, then import a consented dataset using **Datasets → Import dataset** and run **Preprocess**. Check rejected samples, the identity split and data permissions before training. Use at least six identities with two usable photos each. For real deployment, collect more identities and varied sessions, lighting and poses.
+This document explains how to prepare a dataset, train a model in the browser or CLI, and evaluate a candidate before activation.
 
-For the web workflow, select **Training → New run**, choose a dataset and the **Small-data fine-tune** preset, then start. **Advanced settings** controls loss, learning rates, augmentation, precision, regularization and early stopping. The job detail page streams history and logs. Stop and Resume use the last completed epoch checkpoint.
+## Table of contents
 
-## Real CLI fine-tune
+1. [Browser training workflow](#browser-training-workflow)
+2. [CLI fine-tuning](#cli-fine-tuning)
+3. [Evaluation and activation](#evaluation-and-activation)
+4. [Synthetic check](#synthetic-check)
+5. [Related documents](#related-documents)
+
+## Browser training workflow
+
+Prepare the official baseline weights in **System**. Open **Datasets**, select **Import dataset**, and run **Preprocess** after importing a consented dataset. Check rejected samples, the identity split and data permissions before training. Use at least six identities with two usable photos each. For real deployment, collect more identities and varied sessions, lighting and poses.
+
+1. Open **Training**, select **New run**, and select a dataset and the **Small-data fine-tune** preset.
+2. Use **Advanced settings** to set loss, learning rates, augmentation, precision, regularization, and early stopping.
+3. Start the run. The job detail page streams history and logs. Use **Stop job** to stop the run and **Resume run** when available. The checkpoint follows the last completed epoch.
+
+## CLI fine-tuning
 
 From the repository root with the virtual environment activated, use the dataset ID shown in the managed dataset path. If you have already preprocessed it in the UI, start at the YAML step. Adjust environment paths to match your installation.
 
@@ -52,3 +66,9 @@ python -m training.train --smoke --output data/runs/smoke
 ```
 
 This exercises the real trainer and verification code with a tiny network and generated images. It cannot measure real-world recognition performance. Run it through the web app only in isolated mock mode.
+
+## Related documents
+
+- [Dataset preparation and source terms](DATASETS.md)
+- [Architecture](ARCHITECTURE.md)
+- [Browser training and model workflow](../README.md#prepare-a-dataset-and-evaluate-a-model)

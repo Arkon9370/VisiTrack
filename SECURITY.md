@@ -1,11 +1,43 @@
 # Security
 
-VisiTrack is designed for one trusted local machine. The default launcher listens on loopback, checks expected hostnames and uses a randomly generated signing secret when no explicit value is configured. Production rejects the historical default secrets. Admin passwords are bcrypt-hashed. Bearer sessions have a time limit, administrative routes enforce roles, and public kiosk and login requests have in-process limits. Account lockouts expire automatically.
+This document describes the local security boundary, controls on administrative and kiosk access, and the process for reporting a security issue.
 
-The kiosk accepts a short-lived session scoped to check-in or check-out. Enrollment APIs require an admin. A face match is used for attendance only. Operator-reviewed logs record failures, duplication attempts and administrative actions. Browser requests and uploaded archives are bounded. Local database and application directories must be protected by OS permissions.
+## Table of contents
 
-Randomized left/right head movement is a weak liveness check. A replayed video or mask can defeat it. Use additional supervision if impersonation has material consequences. Keep an alternative attendance route for people who cannot or choose not to use the camera.
+1. [Deployment boundary](#deployment-boundary)
+2. [Access controls](#access-controls)
+3. [Recognition limits](#recognition-limits)
+4. [Security reports](#security-reports)
+5. [Related documents](#related-documents)
 
-Use an encrypted and access-controlled disk for the whole installation where the deployment requires it. Biometric payload encryption is separate from TLS and does not cover names, attendance or audit records. Key and backup handling are described in [Privacy](PRIVACY.md) and [Operations](docs/OPERATIONS.md).
+## Deployment boundary
 
-For security reports, contact repository maintainers privately with a description and versions. Use synthetic or redacted evidence. Keep participant images, credentials and database contents out of public issues.
+VisiTrack targets one trusted local machine. The default launcher listens on loopback and validates expected host names. Protect local storage and backup files with operating-system access controls. Evaluate disk encryption and HTTPS separately from the application's optional biometric payload encryption.
+
+## Access controls
+
+| Control | Behavior |
+| --- | --- |
+| Admin credentials | Passwords are hashed with bcrypt. The launcher generates and persists a signing key when none is configured. Production rejects historical placeholder secrets. |
+| Admin sessions | Signed bearer tokens expire. Administrative endpoints apply role checks. |
+| Kiosk sessions | Each short-lived session is scoped to check-in or check-out. Administrative authorization is required for enrollment APIs. |
+| Abuse limits | Public kiosk and login requests have in-process limits. Login lockouts expire automatically. Browser frame handling and archive imports enforce size bounds. |
+| Logs | Operators can review recognition failures, duplication attempts, and audited administrative actions. |
+
+## Recognition limits
+
+The optional liveness check requests a randomized left or right head movement. A replayed video or mask can defeat it. If impersonation has material consequences, use a supervised attendance procedure and provide an alternative for people who cannot or choose not to use the camera.
+
+Biometric payload encryption covers the classes listed in [Privacy](PRIVACY.md#encryption). Protect names, attendance, audit data, and archives with appropriate local access and storage controls.
+
+## Security reports
+
+1. Contact the repository maintainers privately with the affected version, a description, and reproduction steps.
+2. Use synthetic or redacted evidence. Keep participant images, credentials, and database contents out of issue reports.
+3. The designated disclosure contact and response policy are to be confirmed.
+
+## Related documents
+
+- [Privacy](PRIVACY.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Operations and backups](docs/OPERATIONS.md#upgrade-and-backups)

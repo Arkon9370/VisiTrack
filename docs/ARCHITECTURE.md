@@ -1,17 +1,63 @@
 # Architecture
 
-The editable Python package starts one FastAPI process on loopback with SQLite. Alembic tracks the schema and upgrades the original SQL ledger. FastAPI serves the React/Vite production bundle. The browser captures downscaled JPEG frames with `getUserMedia`. A single outstanding WebSocket frame supplies quality, bounding boxes and recognition status. REST upload routes use the same kiosk state machine.
+This document describes the application components, their interfaces, the data they handle, and the supported local deployment shape.
 
-Authentication and attendance identities are separate. Admin tokens authorize reports, settings, enrollment and jobs. A kiosk session is short-lived and scoped to a single clock action. SQLite records UTC and queries use half-open UTC intervals calculated from local day boundaries. Display and reports use the configured IANA zone.
+## Table of contents
 
-`core/` owns detection, crop alignment, embedding, quality, liveness and vector search. It imports Torch only for ML execution. The process gallery loads only the active model’s embeddings. Enrollment and person updates change the gallery incrementally. It scores individual crops by max or mean of top-k, with a centroid option for comparison.
+1. [Components](#components)
+2. [Data flow](#data-flow)
+3. [Storage and database](#storage-and-database)
+4. [Design decisions](#design-decisions)
+5. [Deployment and limitations](#deployment-and-limitations)
+6. [Related documents](#related-documents)
 
-`training/data.py` manages image manifests, preprocessing and identity splits on disk. The server supervises a subprocess using the SQL job table. The subprocess writes resumable checkpoint files, metrics and a result for the parent. The UI subscribes to job snapshots over authenticated SSE. Promotion stages embeddings before the server commits the target version and its gallery in one transaction. The commit checks that the set of users and retained crops still matches the snapshot.
+## Components
 
-## Expansion path
+| Component | Responsibility |
+| --- | --- |
+| Browser application | Presents the administration interface and kiosk. Captures webcam frames with `getUserMedia` and sends downscaled JPEG images. |
+| FastAPI application | Serves the built frontend, authenticates administrative requests, applies kiosk rules, and exposes reports and job status. |
+| Recognition layer | Detects and aligns faces, evaluates photo quality, computes embeddings, and compares them with the active model's gallery. |
+| Persistence layer | Uses SQLAlchemy with SQLite by default. Alembic tracks schema changes, including upgrades from the original SQL ledger. |
+| Worker | Executes training, preprocessing, evaluation, and other long-running jobs in a local subprocess. The application exposes job progress through authenticated server-sent events. |
 
-- Set `DATABASE_URL` to a managed PostgreSQL instance and test migrations, backup, concurrency and timezone assumptions there. The local maintenance CLI supports SQLite.
-- To support multiple API processes, move process-local rate limits, kiosk sessions and job claims to a shared backend. Use leased job claims, heartbeats and stop signals. Invalidate recognition caches across processes after catalog changes.
-- Move managed files to shared object storage through a storage interface when multiple workers need them. Keep crop provenance and key management tied to this layer.
-- At larger galleries, benchmark exact brute force and optional FAISS on representative hardware before adopting an approximate index or pgvector.
-- TLS, admin provisioning, per-device identity, centralized authorization and audit are prerequisites for a shared kiosk fleet. The LAN flag is aimed at trusted local testing.
+The [README diagrams](../README.md#architecture) illustrate the component boundaries, data flow, kiosk sequence, and database relationships.
+
+## Data flow
+
+1. **Enrollment.** An administrator records consent, reviews each capture, and submits the images. The application stores embeddings with the model version. It retains face crops only when separately selected with consent.
+2. **Kiosk attendance.** The kiosk creates a short-lived session scoped to a check-in or check-out. It sends frames concurrently with the UI displaying feedback, with at most one frame awaiting a server result. REST upload routes use the same attendance rules. Successful transitions enter the attendance ledger.
+3. **Reporting.** The database records UTC timestamps. The application calculates local calendar bounds as half-open UTC intervals and formats results using the configured IANA time zone.
+4. **Training and activation.** Dataset metadata and artifacts stay on disk. The job table records status. The worker writes checkpoints, metrics, and output files. Promotion stages embeddings and verifies the users and crops still match the snapshot before committing the target version and gallery together.
+
+## Storage and database
+
+The schema associates attendance identities with embeddings, optional face crops, attendance events, and recognition logs. Recognition logs can also represent an unidentified attempt. Admin accounts are separate from biometric identities. Audit records, registered models, application settings, and jobs have their own tables.
+
+| Storage | Contents |
+| --- | --- |
+| SQLite | People, biometric payloads, consent, attendance, recognition outcomes, admin accounts, audit, model registry, settings, and jobs. |
+| Managed files | Dataset imports, aligned crops, provenance manifests, identity splits, checkpoints, and job artifacts. |
+| Process memory | Active model's gallery, live frame processing, session state, rate limits, and worker coordination. |
+
+Only embeddings for the active model are used for search. Enrollment and person changes update the local gallery. Similarity can use the maximum, the mean of the highest scores, or a centroid. The encryption scope is described in [Privacy](../PRIVACY.md#encryption).
+
+## Design decisions
+
+The default single-machine layout uses local storage and a loopback listener. The application can start without Torch for administration, while model-dependent features report missing prerequisites. The choice to use a single worker and keep activation transactional is recorded in [Design decisions](DECISIONS.md).
+
+## Deployment and limitations
+
+1. Use the loopback listener for ordinary laptop operation. For trusted LAN testing, configure HTTPS and the expected host names using [Operations](OPERATIONS.md#optional-lan-and-docker).
+2. PostgreSQL is configurable through `DATABASE_URL`. Migration, concurrency, timezone, and backup behavior on PostgreSQL are to be confirmed. The maintenance CLI supports SQLite.
+3. A future multi-process deployment would need shared rate limits, kiosk sessions, leases, job claims, and gallery invalidation. Multiple workers would also need shared storage and a consistent provenance and key-management policy.
+4. Larger galleries need representative benchmarking before adopting approximate search or pgvector. A kiosk fleet would also require per-device identity, centralized authorization, and audit handling.
+
+The application targets one trusted machine. Live attendance on a limited sample and generated-data tests establish that the workflow operates. Deployment accuracy, scale, and spoof resistance require separate evaluation.
+
+## Related documents
+
+- [Project overview](../README.md#overview)
+- [Design decisions](DECISIONS.md)
+- [Operations](OPERATIONS.md)
+- [Privacy](../PRIVACY.md)

@@ -1,10 +1,40 @@
-# Progress
+# Project progress
 
-- [x] Record the clean 46-test Python 3.11 baseline and audit.
-- [x] Phase 1. Secure the kiosk/admin split, store UTC, apply SQLite migrations, and test consent, encryption, liveness and the versioned gallery.
-- [x] Phase 2. Verify dataset ZIP import, preprocessing and identity splits. Exercise CPU training, interruption/resume, model evaluation, calibration, promotion and rollback.
-- [x] Phase 3. Run the fake-camera browser flow, both themes and contrast checks. Save dashboard screenshots.
-- [x] Phase 4. Verify the local launcher, doctor, migration, backup and restore. Add CI workflows and replace Gradio with the SPA.
-- [x] Run official pretrained inference and quality gating on a public sample image on CPU and CUDA.
-- [ ] Deployment validation. Physical webcam, real-data fine-tuning and LFW metrics, Apple MPS, native Windows/macOS and Docker.
-- [ ] Owner input for a production rollout. Select data and usage rights, consent/retention policy and operating threshold.
+This document tracks implementation milestones and distinguishes completed verification from open rollout decisions.
+
+## Table of contents
+
+1. [Implementation milestones](#implementation-milestones)
+2. [Pending verification](#pending-verification)
+3. [Owner decisions](#owner-decisions)
+4. [Related documents](#related-documents)
+
+## Implementation milestones
+
+| Milestone | Status | Evidence |
+| --- | --- | --- |
+| Original backend baseline | Completed | The original 46-test run is described in the [baseline audit](AUDIT.md). |
+| Ledger, access controls, and privacy | Completed | Tests cover UTC storage, SQLite migrations, consent, encryption, liveness rules, and model-specific recognition. |
+| Dataset and model pipeline | Completed | Generated-data integration tests cover import, preprocessing, calibration, resume, promotion, and rollback. |
+| React interface and kiosk | Completed | Playwright covers fake-camera enrollment, photo review, check-in, check-out, exports, and both themes. |
+| Local CLI and packaging | Completed | Local verification covered HTTP and HTTPS launch, diagnostics, migration, backup, and restore. The commit history records the Gradio replacement. |
+| Real pretrained inference | Completed | CPU and CUDA smoke tests used a public example. A separate physical-webcam session verified enrollment and check-in on CUDA under WSL 2. |
+
+## Pending verification
+
+- Physical-webcam check-out, production data accuracy, and an official LFW evaluation are to be confirmed.
+- End-to-end Docker, native Windows, native macOS, Apple MPS, PostgreSQL, Kaggle, and hosted CI results are to be confirmed.
+- Capacity and reliability for multiple kiosks are to be confirmed.
+
+## Owner decisions
+
+- Confirm the dataset and usage rights for the target deployment.
+- Define consent, retention, and erasure procedures and select an operating threshold after calibration.
+- Confirm the project licence, contribution policy, and release scope.
+
+## Related documents
+
+- [Project status](../README.md#project-status)
+- [Baseline audit](AUDIT.md)
+- [Operations verification](OPERATIONS.md#verification)
+- [Training and verification](TRAINING.md)
