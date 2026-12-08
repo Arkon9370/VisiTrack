@@ -18,11 +18,38 @@ test('first run, webcam enrollment, kiosk, exports, jobs and themes', async ({ p
   await page.getByRole('button', { name: 'Enable camera' }).click()
   const capture = page.getByRole('button', { name: 'Capture photo' })
   await expect(capture).toBeEnabled()
+  let finishReview!: () => void
+  const reviewPending = new Promise<void>((resolve) => { finishReview = resolve })
+  await page.route('**/api/v1/recognition/capture-preview', async (route) => {
+    await reviewPending
+    await route.fulfill({ json: { accepted: false, reasons: ['too_dark', 'too_blurry', 'face_too_small'] } })
+  }, { times: 1 })
+  await capture.click()
+  await expect(page.getByRole('img', { name: 'Captured enrollment photo' })).toBeVisible()
+  await expect(page.getByText('Checking the captured photo…')).toBeVisible()
+  finishReview()
+  const issues = page.getByRole('alert')
+  for (const message of ['Photo is too dark.', 'Photo is blurry.', 'Face is too far away.']) {
+    await expect(issues.getByText(message, { exact: true })).toBeVisible()
+  }
+  for (const correction of ['Add light in front of you.', 'Hold still and let the camera focus.', 'Move closer to the camera.']) {
+    await expect(issues.getByText(correction, { exact: false })).toBeVisible()
+  }
+  await expect(page.getByRole('img', { name: 'Captured enrollment photo' })).toBeVisible()
+  await expect(page.getByText('Face forward', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('0 of 7 photos accepted')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Use photo' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Retake photo', exact: true }).click()
+  await expect(page.getByRole('img', { name: 'Captured enrollment photo' })).toHaveCount(0)
+  await expect(capture).toBeEnabled()
   for (const current of ['Face forward', 'Turn left', 'Turn right', 'Look up', 'Look down', 'Smile naturally', 'Change the lighting']) {
     await expect(page.getByText(current, { exact: true }).first()).toBeVisible()
     const accepted = page.waitForResponse((response) => response.url().includes('capture-preview'))
     await capture.click()
     expect((await (await accepted).json()).accepted).toBeTruthy()
+    await expect(page.getByText(current, { exact: true }).first()).toBeVisible()
+    await expect(page.getByRole('img', { name: 'Captured enrollment photo' })).toBeVisible()
+    await page.getByRole('button', { name: 'Use photo' }).click()
   }
   await page.getByRole('button', { name: 'Save enrollment' }).click()
   await expect(page.getByRole('heading', { name: 'Enrollment complete' })).toBeVisible()

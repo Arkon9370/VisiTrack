@@ -100,14 +100,24 @@ export async function captureFrame(video: HTMLVideoElement | null): Promise<Blob
   ))
 }
 
-export function VideoPreview({ video, ready, quality, children }: {
-  video: RefObject<HTMLVideoElement>; ready: boolean; quality?: Quality; children?: React.ReactNode
+function CapturedPhoto({ still }: { still: Blob }) {
+  const [source, setSource] = useState('')
+  useEffect(() => {
+    const url = URL.createObjectURL(still)
+    setSource(url)
+    return () => URL.revokeObjectURL(url)
+  }, [still])
+  return source ? <img className="captured-photo" src={source} alt="Captured enrollment photo" /> : null
+}
+
+export function VideoPreview({ video, ready, quality, still, children }: {
+  video: RefObject<HTMLVideoElement>; ready: boolean; quality?: Quality; still?: Blob; children?: React.ReactNode
 }) {
   const box = quality?.box
   return <div className="video-preview">
     {!ready && <div className="video-empty"><VideoOff size={36} /><p>Camera preview</p></div>}
     <div className="video-frame" style={quality?.frame_size ? { aspectRatio: quality.frame_size.join('/') } : undefined}>
-      <video ref={video} autoPlay muted playsInline aria-label="Live camera preview" />
+      <video ref={video} autoPlay muted playsInline aria-label="Live camera preview" aria-hidden={Boolean(still)} />
       {box && quality?.frame_size && <span className={`face-box ${quality.reasons?.length ? 'attention' : ''}`}
         aria-hidden="true" style={{
           left: `${100 - 100 * box[2] / quality.frame_size[0]}%`,
@@ -116,20 +126,28 @@ export function VideoPreview({ video, ready, quality, children }: {
           height: `${100 * (box[3] - box[1]) / quality.frame_size[1]}%`,
         }} />}
     </div>
+    {still && <CapturedPhoto still={still} />}
     {children}
   </div>
 }
 
-const hints: Record<string, string> = {
-  no_face_detected: 'Center your face in the camera',
-  too_dark: 'Add light from in front of you',
-  face_too_small: 'Move closer to the camera',
-  too_blurry: 'Hold still and clean the camera lens',
-  overexposed: 'Move away from harsh light',
-  extreme_pose: 'Turn a little toward the camera',
-  low_detection_confidence: 'Keep your face visible and centered',
+const qualityMessages: Record<string, { problem: string; fix: string }> = {
+  no_face_detected: { problem: 'No face detected', fix: 'Center your face and make sure it is fully visible.' },
+  too_dark: { problem: 'Photo is too dark', fix: 'Add light in front of you.' },
+  face_too_small: { problem: 'Face is too far away', fix: 'Move closer to the camera.' },
+  too_blurry: { problem: 'Photo is blurry', fix: 'Hold still and let the camera focus. Clean the lens if needed.' },
+  overexposed: { problem: 'Photo is too bright', fix: 'Move away from direct light or soften it.' },
+  extreme_pose: { problem: 'Head turned too far', fix: 'Turn a little toward the camera while keeping the requested pose.' },
+  low_detection_confidence: { problem: 'Face is hard to see', fix: 'Keep your face unobstructed and centered in the frame.' },
 }
+
+export function qualityIssues(reasons: string[]) {
+  return [...new Set(reasons)].map((reason) => ({
+    reason,
+    ...(qualityMessages[reason] || { problem: reason.replaceAll('_', ' '), fix: 'Try a clearer photo.' }),
+  }))
+}
+
 export function qualityHint(quality?: Quality) {
-  const reason = quality?.reasons?.[0]
-  return reason ? hints[reason] || 'Try a clearer frame' : ''
+  return qualityIssues(quality?.reasons || [])[0]?.fix || ''
 }

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Camera, Check, ChevronRight, RotateCcw, UserRoundPlus } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { send, useResource, type Person, type Quality, type Result } from './api'
-import { captureFrame, qualityHint, useCamera, VideoPreview } from './camera'
+import { captureFrame, qualityIssues, useCamera, VideoPreview } from './camera'
 import { Card, Notice, Page } from './ui'
 
 const poses = [
@@ -15,6 +15,10 @@ const poses = [
   ['light', 'Change the lighting', 'Move to slightly different lighting while keeping your face clearly visible.'],
 ]
 type Shot = { blob: Blob; preview: string }
+type Review =
+  | { blob: Blob; status: 'checking' }
+  | { blob: Blob; status: 'rejected'; reasons: string[] }
+  | { blob: Blob; status: 'accepted'; preview: string }
 type Capture = { capture_token: string; challenge: string | null }
 
 export function Enrollment({ notify }: { notify: (message: string) => void }) {
@@ -29,7 +33,7 @@ export function Enrollment({ notify }: { notify: (message: string) => void }) {
   const [session, setSession] = useState<Capture>()
   const [shots, setShots] = useState<Record<string, Shot>>({})
   const [position, setPosition] = useState(0)
-  const [quality, setQuality] = useState<Quality>()
+  const [review, setReview] = useState<Review>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [done, setDone] = useState<Result>()
@@ -38,7 +42,7 @@ export function Enrollment({ notify }: { notify: (message: string) => void }) {
   const order = session?.challenge
     ? [poses[0], ...poses.filter(([id]) => id === session.challenge), ...poses.slice(1).filter(([id]) => id !== session.challenge)]
     : poses
-  const [poseKey, prompt, help] = order[position]
+  const pose = order[position]
   const count = Object.keys(shots).length
 
   async function start() {
@@ -57,16 +61,28 @@ export function Enrollment({ notify }: { notify: (message: string) => void }) {
     setBusy(true)
     try {
       const blob = await captureFrame(camera.video.current)
+      setReview({ blob, status: 'checking' })
       const data = new FormData()
       data.append('image', blob, 'capture.jpg')
-      const check = await send<Quality>('/recognition/capture-preview', data)
-      setQuality(check)
-      if (!check.accepted || !check.preview) return
-      const updated = { ...shots, [poseKey]: { blob, preview: check.preview } }
-      setShots(updated)
-      if (position < order.length - 1) setPosition(position + 1)
+      try {
+        const check = await send<Quality>('/recognition/capture-preview', data)
+        setReview(check.accepted && check.preview
+          ? { blob, status: 'accepted', preview: check.preview }
+          : { blob, status: 'rejected', reasons: check.reasons })
+      } catch (err) {
+        setReview(undefined)
+        throw err
+      }
     } catch (err) { setError((err as Error).message) }
     finally { setBusy(false) }
+  }
+
+  function usePhoto() {
+    if (!pose || review?.status !== 'accepted') return
+    const updated = { ...shots, [pose[0]]: { blob: review.blob, preview: review.preview } }
+    setShots(updated)
+    setReview(undefined)
+    setPosition(order.findIndex(([key]) => !updated[key]))
   }
 
   async function save() {
@@ -99,18 +115,36 @@ export function Enrollment({ notify }: { notify: (message: string) => void }) {
     {(error || camera.error || person.error) && <Notice error>{error || camera.error || person.error}</Notice>}
     <div className="enroll-layout">
       <Card title="Camera capture">
-        <VideoPreview video={camera.video} ready={camera.ready} quality={quality} />
+        <VideoPreview video={camera.video} ready={camera.ready} still={review?.blob} />
         <div className="capture-prompt">
-          <div><strong>{camera.ready ? prompt : 'Set up the camera'}</strong>
-            <p>{qualityHint(quality) || (camera.ready ? help : 'Get consent, then enable the camera.')}</p></div>
-          {camera.ready
-            ? <button className="button" onClick={capture} disabled={busy}><Camera size={18} /> Capture photo</button>
-            : <button className="button" onClick={start} disabled={busy || !consent}><Camera size={18} /> Enable camera</button>}
+          <div><strong>{camera.ready ? pose?.[1] || 'All seven photos are ready' : 'Set up the camera'}</strong>
+            <p>{camera.ready ? pose?.[2] || 'Review the photos below, then save enrollment.' : 'Get consent, then enable the camera.'}</p></div>
+          {!camera.ready && <button className="button" onClick={start} disabled={busy || !consent}>
+            <Camera size={18} /> Enable camera
+          </button>}
+          {camera.ready && pose && !review && <button className="button" onClick={capture} disabled={busy || !consent}>
+            <Camera size={18} /> Capture photo
+          </button>}
+          {review?.status === 'accepted' && <div className="actions">
+            <button className="button secondary" onClick={() => setReview(undefined)}><RotateCcw size={16} /> Retake photo</button>
+            <button className="button" onClick={usePhoto} disabled={!consent}><Check size={17} /> Use photo</button>
+          </div>}
+          {review?.status === 'rejected' && <button className="button" onClick={() => setReview(undefined)}>
+            <RotateCcw size={16} /> Retake photo
+          </button>}
         </div>
+        {review?.status === 'checking' && <Notice>Checking the captured photo…</Notice>}
+        {review?.status === 'accepted' && <Notice>Photo passed the quality checks.</Notice>}
+        {review?.status === 'rejected' && <Notice error>
+          <strong>Retake this photo</strong>
+          {review.reasons.length ? <ul className="capture-issues">{qualityIssues(review.reasons).map(({ reason, problem, fix }) =>
+            <li key={reason}><strong>{problem}.</strong> {fix}</li>
+          )}</ul> : <p>The app could not use this photo. Take another clear photo with your face centered.</p>}
+        </Notice>}
         <div className="capture-grid" aria-label="Enrollment photos">{order.map(([key, title], index) =>
           <button type="button" key={key} className={'capture-tile' + (index === position ? ' current' : '')}
-            aria-label={shots[key] ? `Retake ${title}` : title}
-            onClick={() => { setPosition(index); setQuality(undefined) }} disabled={!shots[key] && index !== position}>
+            aria-label={shots[key] ? `Retake ${title}` : title} aria-current={index === position ? 'step' : undefined}
+            onClick={() => { setPosition(index); setError('') }} disabled={busy || Boolean(review) || (!shots[key] && index !== position)}>
             {shots[key] ? <img src={shots[key].preview} alt="" /> : <span className="shot-number">{index + 1}</span>}
             <span>{title}</span>
           </button>)}</div>
@@ -133,11 +167,11 @@ export function Enrollment({ notify }: { notify: (message: string) => void }) {
         <Card title="Finish enrollment">
           <p className="muted">Review the crops and select any photo to retake it.</p>
           <div className="actions">
-            <button className="button" onClick={save} disabled={busy || count < poses.length || !name.trim() || !consent}>
+            <button className="button" onClick={save} disabled={busy || Boolean(review) || count < poses.length || !name.trim() || !consent}>
               <UserRoundPlus size={17} /> Save enrollment <ChevronRight size={15} />
             </button>
-            {count > 0 && <button className="button secondary" onClick={() => {
-              setShots({}); setPosition(0); setQuality(undefined)
+            {count > 0 && <button className="button secondary" disabled={busy} onClick={() => {
+              setShots({}); setPosition(0); setReview(undefined); setError('')
             }}><RotateCcw size={16} /> Start over</button>}
           </div>
         </Card>
