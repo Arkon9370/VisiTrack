@@ -91,6 +91,10 @@ test('first run, webcam enrollment, kiosk, exports, jobs and themes', async ({ p
   const dismissToast = page.getByRole('button', { name: 'Dismiss notification' })
   if (await dismissToast.isVisible()) await dismissToast.click()
 
+  let doctorRequests = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/v1/admin/doctor')) doctorRequests++
+  })
   const screens = [
     ['Overview', 'Attendance overview'], ['People', 'People'], ['Reports', 'Attendance reports'],
     ['Activity logs', 'Activity logs'], ['Datasets', 'Datasets'], ['Training', 'Training and jobs'],
@@ -131,6 +135,12 @@ test('first run, webcam enrollment, kiosk, exports, jobs and themes', async ({ p
       await page.screenshot({ path: resolve(`../docs/screenshots/overview-${theme}.png`), animations: 'disabled' })
     }
   }
+  expect(doctorRequests).toBe(0)
+  await page.getByRole('link', { name: 'System', exact: true }).click()
+  await page.getByText('Doctor diagnostics', { exact: true }).click()
+  await expect(page.getByText('supported versions 3.10–3.12', { exact: false })).toBeVisible({ timeout: 30000 })
+  expect(doctorRequests).toBe(1)
+
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await page.getByRole('button', { name: 'Sign out', exact: true }).click()

@@ -186,7 +186,8 @@ export function Models({ notify }: { notify: (message: string) => void }) {
 export function SystemPage({ notify }: { notify: (message: string) => void }) {
   const system = useResource<SystemInfo>('/admin/system')
   const jobs = useResource<Job[]>('/jobs')
-  const doctor = useResource<{ lines: string[] }>('/admin/doctor')
+  const [showDoctor, setShowDoctor] = useState(false)
+  const doctor = useResource<{ lines: string[] }>(showDoctor ? '/admin/doctor' : null)
   const [job, setJob] = useState<Job>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -220,8 +221,8 @@ export function SystemPage({ notify }: { notify: (message: string) => void }) {
         {!system.data.ml_available ? <Notice>Install <code>requirements-ml.txt</code> and restart VisiTrack.</Notice>
           : !system.data.weights_ready ? <button className="button" disabled={busy} onClick={prepare}><ArrowDownToLine size={17} /> Download baseline weights</button>
           : <p>The active recognition model is available on this laptop.</p>}
-        <details className="report-group"><summary>Doctor diagnostics</summary>
-          <State error={doctor.error} loading={doctor.loading}><pre className="log">{doctor.data?.lines.join('\n')}</pre></State>
+        <details className="report-group" onToggle={(event) => setShowDoctor(event.currentTarget.open)}><summary>Doctor diagnostics</summary>
+          {showDoctor && <State error={doctor.error} loading={doctor.loading}><pre className="log">{doctor.data?.lines.join('\n')}</pre></State>}
         </details>
       </Card>
     </>}</State>
