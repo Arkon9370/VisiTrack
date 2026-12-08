@@ -1,0 +1,22 @@
+services:
+  visitrack:
+    image: visitrack:cpu
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        APP_UID: ${VISITRACK_DOCKER_UID:-10001}
+        APP_GID: ${VISITRACK_DOCKER_GID:-10001}
+    init: true
+    environment:
+      VISITRACK_DATA_DIR: ${VISITRACK_CONTAINER_DATA_DIR:-/data}
+      VISITRACK_TIMEZONE: ${VISITRACK_TIMEZONE:-}
+      LOG_LEVEL: ${VISITRACK_LOG_LEVEL:-INFO}
+    ports:
+      - "127.0.0.1:${VISITRACK_PORT:-8000}:8000"
+    volumes:
+      - "${VISITRACK_STORAGE:-visitrack-data}:/data"
+    restart: unless-stopped
+
+volumes:
+  visitrack-data:

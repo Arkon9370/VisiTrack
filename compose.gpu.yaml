@@ -1,0 +1,15 @@
+services:
+  visitrack:
+    image: visitrack:cu121
+    build:
+      args:
+        TORCH_VARIANT: cu121
+    environment:
+      DEVICE: cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
