@@ -33,7 +33,7 @@ BASELINE_SOURCE = (
 
 
 def weights_file() -> Path:
-    return settings.data_dir / "models" / BASELINE_FILENAME
+    return settings.models_dir / BASELINE_FILENAME
 
 
 def verify_weights(path: Path) -> bool:

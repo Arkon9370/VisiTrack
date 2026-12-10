@@ -22,7 +22,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from filelock import FileLock
 
-from core.config import PACKAGE_ROOT, settings
+from core.config import settings
+from visitrack.resources import resource_path
 
 from .db import SessionLocal, init_db
 from .models import ModelVersion
@@ -101,7 +102,7 @@ app.include_router(jobs.router)
 app.include_router(models.router)
 
 
-frontend = PACKAGE_ROOT / "frontend" / "dist"
+frontend = resource_path("frontend", "dist")
 if (frontend / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=frontend / "assets"), name="web-assets")
 

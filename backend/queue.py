@@ -138,8 +138,9 @@ async def supervise() -> None:
                     current = (job_id, attempt)
                     try:
                         with open(log_path, "ab", buffering=0) as log:
+                            entry = ("--job-worker",) if getattr(sys, "frozen", False) else ("-m", "backend.worker")
                             process = await asyncio.create_subprocess_exec(
-                                sys.executable, "-m", "backend.worker", job_id, attempt,
+                                sys.executable, *entry, job_id, attempt,
                                 stdout=log, stderr=subprocess.STDOUT,
                             )
                     except OSError:

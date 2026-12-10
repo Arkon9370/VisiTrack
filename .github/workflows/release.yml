@@ -1,0 +1,146 @@
+name: Standalone release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.os }} / ${{ matrix.variant }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [cpu, cuda]
+        os: [linux, windows]
+        include:
+          - os: linux
+            runner: ubuntu-22.04
+          - os: windows
+            runner: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free space for the Linux CUDA build
+        if: matrix.os == 'linux' && matrix.variant == 'cuda'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          df -h .
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the production web app
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/setup-python@v5
+        if: matrix.os == 'linux'
+        with:
+          python-version: '3.11.18'
+      # Windows security-only CPython releases are available as standalone builds.
+      - uses: astral-sh/setup-uv@v7
+        if: matrix.os == 'windows'
+        with:
+          version: '0.13.12'
+          enable-cache: false
+      - name: Set up Python 3.11.18 on Windows
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          uv python install 3.11.18
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = uv python find --managed-python 3.11.18
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Split-Path $python | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Cache pip wheel downloads
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/visitrack-pip
+          key: pip-visitrack-${{ matrix.os }}-${{ matrix.variant }}-3.11.18-${{ hashFiles('requirements-backend.txt', 'requirements-ml.txt', 'packaging/requirements-*.txt', 'packaging/constraints.txt') }}
+      - name: Build the standalone executable
+        shell: bash
+        env:
+          PIP_CACHE_DIR: ${{ runner.temp }}/visitrack-pip
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then version="$GITHUB_REF_NAME"; fi
+          python scripts/build.py --variant "$VARIANT" --version "$version" --skip-frontend
+      - name: Smoke test the packaged executable
+        shell: bash
+        env:
+          BUILD_OS: ${{ matrix.os }}
+          VARIANT: ${{ matrix.variant }}
+          CUDA_VISIBLE_DEVICES: '-1'
+        run: |
+          executable="$(pwd -P)/dist/visitrack/visitrack"
+          if [[ "$BUILD_OS" == windows ]]; then
+            executable+=".exe"
+            cd "$(cygpath -u "$RUNNER_TEMP")"
+          else
+            cd "$RUNNER_TEMP"
+          fi
+          "$executable" --version
+          "$executable" --selftest --device cpu
+          if [[ "$VARIANT" == cuda ]]; then
+            output=$("$executable" --selftest --device auto)
+            printf '%s\n' "$output"
+            grep -F 'Self-test device: cpu (requested auto; CUDA available: False)' <<< "$output"
+          fi
+      - name: Archive and checksum the release assets
+        shell: bash
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          version=$(<build/release-version.txt)
+          python scripts/archive_release.py --variant "$VARIANT" --tag "$version" --split
+      - uses: actions/upload-artifact@v4
+        with:
+          name: visitrack-${{ matrix.os }}-x64-${{ matrix.variant }}
+          path: dist/release/
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: diagnostics-${{ matrix.os }}-${{ matrix.variant }}
+          path: build/visitrack/warn-visitrack.txt
+          if-no-files-found: ignore
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: visitrack-*
+          merge-multiple: true
+          path: release-assets
+      - name: Verify assets and create the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/archive_release.py --tag "$GITHUB_REF_NAME" --combine release-assets
+          flags=()
+          case "$GITHUB_REF_NAME" in
+            *-rc*|*-beta*|*-alpha*) flags+=(--prerelease) ;;
+          esac
+          mapfile -t files < <(find release-assets -type f ! -name release-notes.md | sort)
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" "${flags[@]}" \
+            --verify-tag --generate-notes --notes-file release-assets/release-notes.md

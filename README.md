@@ -292,6 +292,52 @@ Setup and test variables are listed in [Operations](docs/OPERATIONS.md#setup-and
 
 ## Running the application
 
+### Standalone Windows and Linux builds
+
+[GitHub Releases](https://github.com/Arkon9370/VisiTrack/releases) is the distribution point for tagged builds. Select a complete archive, or all its numbered parts, for your system. Keep the executable and its `_internal` folder together after extraction. The bundled frontend and backend run on the same port and use the system browser.
+
+| Asset suffix | System | Choose this build when |
+| --- | --- | --- |
+| `windows-x64-cpu.zip` | Windows x64 | You want the smaller download and CPU inference. |
+| `windows-x64-cuda.zip` | Windows x64 | You want NVIDIA acceleration with CPU fallback. |
+| `linux-x64-cpu.tar.gz` | Linux x64 | You want the smaller download and CPU inference. |
+| `linux-x64-cuda.tar.gz` | Linux x64 | You want NVIDIA acceleration with CPU fallback. |
+
+- The Linux release build targets Ubuntu 22.04 or a compatible x64 distribution with glibc 2.35 or newer. The Windows build targets current x64 Windows. Use an installed browser with camera support. Python, Node.js, and Docker are unnecessary for running the extracted app.
+- Plan for at least 8 GB of system RAM and 2 GB of free space for the CPU bundle and baseline, or 10 GB of free space for the CUDA archive, parts, and extraction. These are planning figures. Datasets and training runs require additional storage and memory.
+- CUDA wheels use CUDA 12.1. NVIDIA lists minimum driver versions 525.60.13 on Linux and 527.41 on Windows. The system CUDA Toolkit is unnecessary. [NVIDIA CUDA 12.1 release notes](https://docs.nvidia.com/cuda/archive/12.1.0/cuda-toolkit-release-notes/index.html)
+- On Linux the app needs the host loader and glibc. The CPU bundle uses Pillow and PyTorch for image processing. The clean-container check is documented in [Releasing](RELEASING.md). On Windows an unsigned executable can trigger SmartScreen or antivirus checks. Verify the archive checksum and follow your system's trust policy.
+
+On Windows, open PowerShell in the extracted folder and run:
+
+```powershell
+.\visitrack.exe
+```
+
+On Linux, open a shell in the extracted folder and run:
+
+```bash
+./visitrack
+```
+
+The launcher prints the local URL and opens the browser automatically. It tries port 8000 first and chooses a free port if the requested port is busy. Create an admin, then use **System → Download baseline weights**. The 112 MB baseline download runs once, displays progress, and verifies its checksum. For offline use, place the official `20180402-114759-vggface2.pt` file in the models directory. [Official baseline file](https://github.com/timesler/facenet-pytorch/releases/download/v2.2.9/20180402-114759-vggface2.pt)
+
+| Launcher option | Purpose |
+| --- | --- |
+| `--port 8001` | Prefer another port. `--port 0` chooses any free port. `VISITRACK_PORT` sets the default. |
+| `--no-browser` | Print the URL without launching a browser. |
+| `--device auto` | Use CUDA when available on Windows or Linux, otherwise CPU. |
+| `--device cpu` or `--device cuda` | Select CPU or prefer CUDA with CPU fallback. The launcher reports the device selected. |
+| `--models-dir PATH` | Set the location of downloaded baseline weights. `VISITRACK_MODELS_DIR` provides the environment equivalent. |
+| `--version` | Print the packaged version and exit. |
+| `--selftest` | Check the server, frontend, worker and CPU inference offline, then exit. |
+
+The standalone app keeps its database, local `.env`, logs, datasets and models in `%LOCALAPPDATA%\visitrack` on Windows or `~/.local/share/visitrack` on Linux. `VISITRACK_DATA_DIR` overrides the directory. The default models subdirectory is `models`. Keep a separate backup of baseline weights stored in an alternate models directory.
+
+Download `SHA256SUMS.txt` next to the assets. On Linux, run `sha256sum --ignore-missing -c SHA256SUMS.txt`. On Windows, compare `Get-FileHash .\<downloaded-file> -Algorithm SHA256` with the matching line. Verify each part before reassembling a split archive. The release notes include the exact reassembly command for each split archive. [Build, checksum and reassembly instructions](RELEASING.md)
+
+### Run from source or Docker
+
 Activate the environment, then run:
 
 ```bash
@@ -416,7 +462,7 @@ Dates and release commitments are to be confirmed. See [Project progress](docs/P
 
 ### Contributing
 
-Run the relevant checks in [Testing](#testing) and describe the environment and evidence with a proposed change. Use synthetic or redacted examples in issue reports. The formal contribution and release process is to be confirmed.
+Run the relevant checks in [Testing](#testing) and describe the environment and evidence with a proposed change. Use synthetic or redacted examples in issue reports. See [Releasing](RELEASING.md) for the standalone release process.
 
 ### Licence
 

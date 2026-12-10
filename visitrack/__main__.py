@@ -13,12 +13,37 @@ import webbrowser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .resources import default_data_dir, resource_path
+
+
+def frozen() -> bool:
+    return bool(getattr(sys, "frozen", False))
+
+
+def open_browser(url: str) -> None:
+    if not frozen() or sys.platform != "linux":
+        webbrowser.open(url)
+        return
+    # System browsers need the host libraries, outside the bootloader's search path.
+    bundled_path = os.environ.pop("LD_LIBRARY_PATH", None)
+    original_path = os.environ.get("LD_LIBRARY_PATH_ORIG")
+    if original_path is not None:
+        os.environ["LD_LIBRARY_PATH"] = original_path
+    try:
+        webbrowser.open(url)
+    finally:
+        if bundled_path is None:
+            os.environ.pop("LD_LIBRARY_PATH", None)
+        else:
+            os.environ["LD_LIBRARY_PATH"] = bundled_path
+
 
 def load_environment() -> None:
     from dotenv import load_dotenv
 
-    load_dotenv(Path.cwd() / ".env")
-    data = Path(os.getenv("VISITRACK_DATA_DIR", Path(__file__).resolve().parents[1] / "data")).expanduser()
+    if not frozen():
+        load_dotenv(Path.cwd() / ".env")
+    data = Path(os.getenv("VISITRACK_DATA_DIR", default_data_dir())).expanduser()
     load_dotenv(data / ".env")
 
 
@@ -30,10 +55,12 @@ def _npm() -> str:
 
 
 def build_frontend(force: bool) -> None:
-    from core.config import PACKAGE_ROOT
-
-    root = PACKAGE_ROOT / "frontend"
+    root = resource_path("frontend")
     build = root / "dist" / "index.html"
+    if frozen():
+        if not build.is_file():
+            raise RuntimeError("The packaged web app is missing. Extract the complete release archive again.")
+        return
     sources = list((root / "src").rglob("*")) + [root / "index.html", root / "package-lock.json", root / "vite.config.ts"]
     if not force and build.is_file() and all(path.stat().st_mtime <= build.stat().st_mtime for path in sources if path.is_file()):
         return
@@ -86,7 +113,24 @@ def tls_files(directory: Path, address: str) -> tuple[Path, Path]:
     return cert_file, key_file
 
 
+def bind_server(host: str, port: int) -> socket.socket:
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    listener = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        if sys.platform == "win32":
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((host, port))
+        return listener
+    except OSError:
+        listener.close()
+        raise
+
+
 def serve(args: argparse.Namespace) -> None:
+    import errno
+
     import uvicorn
 
     if args.tls_name:
@@ -112,32 +156,58 @@ def serve(args: argparse.Namespace) -> None:
             if not db.query(AdminUser).filter_by(role="ADMIN", is_active=True).first():
                 raise RuntimeError("Create an administrator locally before enabling LAN access.")
     build_frontend(args.rebuild)
+    if frozen() or args.device:
+        from core.device import device_name
+
+        try:
+            import torch
+
+            selected = device_name(torch)
+            reason = {"cuda": "CUDA is available", "mps": "Apple MPS is available"}.get(selected)
+            if selected == "cpu":
+                reason = "CPU requested" if settings.device == "cpu" else "no usable accelerator detected"
+            print(f"Inference device: {selected} ({reason}).", flush=True)
+        except (ImportError, OSError, RuntimeError) as exc:
+            print(f"ML device unavailable: {exc}", file=sys.stderr)
+    if frozen():
+        from core.embedder import weights_file
+
+        if not settings.model_path and not weights_file().is_file():
+            print(f"Baseline weights missing. Open System → Download baseline weights, or copy the official file to {weights_file()}.", flush=True)
     address = args.host if args.host not in {"0.0.0.0", "::", "127.0.0.1"} else "localhost"
     browser_address = f"[{address}]" if ":" in address else address
-    url = f"{'https' if args.https else 'http'}://{browser_address}:{args.port}"
     cert_path, key_path = None, None
     if args.https:
         cert_file, key_file = tls_files(settings.data_dir / "tls", args.tls_name or args.host)
         cert_path, key_path = str(cert_file), str(key_file)
         print("The browser may ask you to trust the local self-signed certificate.")
-    print(f"VisiTrack is starting at {url}", flush=True)
-    open_host = "127.0.0.1" if args.host == "0.0.0.0" else "::1" if args.host == "::" else args.host
+    try:
+        listener = bind_server(args.host, args.port)
+    except OSError as exc:
+        if not frozen() or (exc.errno != errno.EADDRINUSE and getattr(exc, "winerror", 0) not in {10013, 10048}):
+            raise
+        listener = bind_server(args.host, 0)
+    with listener:
+        port = listener.getsockname()[1]
+        url = f"{'https' if args.https else 'http'}://{browser_address}:{port}"
+        print(f"VisiTrack is starting at {url}", flush=True)
+        server = uvicorn.Server(uvicorn.Config(
+            "backend.main:app", host=args.host, port=port, ws_max_size=5 * 1024**2,
+            proxy_headers=False, ssl_certfile=cert_path, ssl_keyfile=key_path,
+        ))
 
-    def open_when_ready() -> None:
-        for _ in range(100):
-            try:
-                with socket.create_connection((open_host, args.port), timeout=0.2):
-                    webbrowser.open(url)
+        def open_when_ready() -> None:
+            for _ in range(300):
+                if server.started:
+                    open_browser(url)
                     return
-            except OSError:
                 time.sleep(0.15)
 
-    if not args.no_browser:
-        threading.Thread(target=open_when_ready, daemon=True).start()
-    uvicorn.run(
-        "backend.main:app", host=args.host, port=args.port,
-        ws_max_size=5 * 1024**2, proxy_headers=False, ssl_certfile=cert_path, ssl_keyfile=key_path,
-    )
+        if not args.no_browser:
+            threading.Thread(target=open_when_ready, daemon=True).start()
+        server.run(sockets=[listener])
+        if not server.started:
+            raise RuntimeError("The local server did not start. Check the preceding error.")
 
 
 def diagnostics() -> list[str]:
@@ -170,21 +240,35 @@ def diagnostics() -> list[str]:
     else:
         lines.append(f"Baseline weights missing. Use System → Download baseline weights, or place the official file at {weights}.")
         lines.append(BASELINE_SOURCE)
-    lines.append(f"Frontend build tools: {_npm() if shutil.which('npm') or shutil.which('npm.cmd') else 'install Node.js 22 and npm to build'}")
+    if frozen():
+        lines.append("Frontend: bundled production build")
+    else:
+        lines.append(f"Frontend build tools: {_npm() if shutil.which('npm') or shutil.which('npm.cmd') else 'install Node.js 22 and npm to build'}")
     lines.append("Camera access: open the kiosk on localhost and allow the browser to use the camera. Check the OS camera privacy settings if prompted.")
 
     return lines
 
 
 def main() -> None:
+    from . import __version__
+
+    argv = sys.argv[1:]
+    if frozen() and (not argv or argv[0] not in {"serve", "doctor", "create-admin", "migrate", "backup", "restore", "--version"}):
+        argv = ["serve", *argv]
     parser = argparse.ArgumentParser(prog="visitrack", description="Operate your local face-attendance app.")
+    release_version = resource_path("visitrack", "release-version.txt")
+    version = release_version.read_text(encoding="utf-8").strip() if frozen() and release_version.is_file() else __version__
+    parser.add_argument("--version", action="version", version=f"VisiTrack {version}")
     commands = parser.add_subparsers(dest="command", required=True)
     start = commands.add_parser("serve", help="Build and launch the local application.")
     start.add_argument("--host", default="127.0.0.1")
-    start.add_argument("--port", default=8000, type=int)
+    start.add_argument("--port", type=int, help="HTTP port (VISITRACK_PORT or 8000 by default, 0 picks a free port).")
     start.add_argument("--https", action="store_true")
     start.add_argument("--tls-name", help="Name or address that LAN clients use to reach this laptop.")
     start.add_argument("--no-browser", action="store_true")
+    start.add_argument("--device", choices=("auto", "cpu", "cuda"))
+    start.add_argument("--models-dir", type=Path, help="Directory for downloaded baseline weights.")
+    start.add_argument("--selftest", action="store_true", help="Check the web server, worker and CPU inference offline.")
     start.add_argument("--rebuild", action="store_true")
     commands.add_parser("doctor", help="Check installation, hardware and model files.")
     admin = commands.add_parser("create-admin", help="Create an admin independently of the web setup.")
@@ -198,10 +282,23 @@ def main() -> None:
     restore = commands.add_parser("restore", help="Restore an archive to a new local data directory.")
     restore.add_argument("path", type=Path)
     restore.add_argument("--data-dir", type=Path, required=True)
-    args = parser.parse_args()
-    load_environment()
+    args = parser.parse_args(argv)
     try:
+        if args.command == "serve" and args.selftest:
+            from .selftest import run
+
+            run(args.device or "cpu")
+            return
+        load_environment()
         if args.command == "serve":
+            if args.device:
+                os.environ["DEVICE"] = args.device
+            if args.models_dir:
+                os.environ["VISITRACK_MODELS_DIR"] = str(args.models_dir.expanduser().resolve())
+            if args.port is None:
+                args.port = int(os.getenv("VISITRACK_PORT", "8000"))
+            if not 0 <= args.port <= 65535:
+                raise ValueError("Port must be between 0 and 65535.")
             serve(args)
         elif args.command == "doctor":
             print("\n".join(diagnostics()))

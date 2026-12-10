@@ -11,12 +11,12 @@ no code changes needed, SQLAlchemy + Alembic work against both.
 from __future__ import annotations
 
 from collections.abc import Generator
-from pathlib import Path
 
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from core.config import settings
+from visitrack.resources import resource_path
 
 connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
 engine = create_engine(settings.database_url, connect_args=connect_args)
@@ -43,7 +43,7 @@ def init_db() -> None:
 
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     cfg = Config()
-    cfg.set_main_option("script_location", str(Path(__file__).with_name("migrations")))
+    cfg.set_main_option("script_location", str(resource_path("backend", "migrations")))
     with engine.begin() as connection:
         cfg.attributes["connection"] = connection
         tables = set(inspect(connection).get_table_names())

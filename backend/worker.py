@@ -182,10 +182,14 @@ def import_dataset(job: Job, directory: Path, check) -> dict:
     return summary(root)
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("id")
     parser.add_argument("attempt")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     with FileLock(job_dir(args.id) / ".worker.lock", timeout=45):
-        raise SystemExit(dispatch(args.id, args.attempt))
+        return dispatch(args.id, args.attempt)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

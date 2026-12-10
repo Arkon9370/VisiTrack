@@ -16,7 +16,9 @@ from dataclasses import dataclass, field
 from datetime import time
 from pathlib import Path
 
-PACKAGE_ROOT = Path(__file__).resolve().parent.parent
+from visitrack.resources import default_data_dir, resource_path
+
+PACKAGE_ROOT = resource_path()
 
 
 def _env_str(name: str, default: str) -> str:
@@ -41,7 +43,7 @@ def _env_bool(name: str, default: bool) -> bool:
 
 
 def _data_dir() -> Path:
-    return Path(_env_str("VISITRACK_DATA_DIR", str(PACKAGE_ROOT / "data"))).expanduser().resolve()
+    return Path(_env_str("VISITRACK_DATA_DIR", str(default_data_dir()))).expanduser().resolve()
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,9 @@ class Settings:
     redis_url: str = field(default_factory=lambda: _env_str("REDIS_URL", "redis://localhost:6379/0"))
 
     # -- Model / device ------------------------------------------------------
+    models_dir: Path = field(default_factory=lambda: Path(
+        _env_str("VISITRACK_MODELS_DIR", str(_data_dir() / "models")),
+    ).expanduser().resolve())
     model_path: str = field(default_factory=lambda: _env_str("MODEL_PATH", ""))
     model_version: str = field(default_factory=lambda: _env_str("MODEL_VERSION", "facenet-vggface2-baseline"))
     device: str = field(default_factory=lambda: _env_str("DEVICE", "auto"))  # auto | cpu | cuda
