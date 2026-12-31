@@ -14,7 +14,8 @@ jobs:
       - name: Check the bundled frontend and the local API
         run: |
           docker run -d --name visitrack-ci -p 127.0.0.1:8000:8000 visitrack:ci
-          curl --retry 12 --retry-delay 1 --retry-connrefused --fail http://127.0.0.1:8000/api/v1/health
-          curl --fail http://127.0.0.1:8000/ | grep 'VisiTrack'
+          curl --fail --max-time 5 --retry 12 --retry-delay 1 --retry-max-time 20 --retry-all-errors \
+            http://127.0.0.1:8000/api/v1/health
+          curl --fail --max-time 5 http://127.0.0.1:8000/ | grep 'VisiTrack'
       - if: always()
         run: docker logs visitrack-ci
