@@ -69,15 +69,22 @@ def process_frame(db: Session, event: str, token: str, host: str, data: bytes) -
                 if similarity >= threshold:
                     person = db.get(User, hits[0].identity_id)
             status = "unknown"
-        votes = state.vote(person.id if person else None)
+        if status == "low_quality":
+            # Turning the head blurs a frame or two. Restart the vote and keep the movement seen so far.
+            state.frames = 0
+            votes = 0
+        else:
+            votes = state.vote(person.id if person else None)
         challenge = state.challenge if config.liveness else None
         result = RecognitionResult(status=status, quality=quality)
         if person is not None:
-            if config.liveness and not state.pose_check(quality.get("pose"), settings.liveness_min_confidence):
+            if config.liveness and not state.pose_check(
+                quality.get("pose"), settings.liveness_min_confidence, continuous=True,
+            ):
                 state.challenge_since = state.challenge_since or now
                 if now - state.challenge_since < 14:
                     result.status, result.challenge = "liveness_required", challenge
-                    result.message = f"Please {state.challenge.replace('_', ' ')}"
+                    result.message = f"Slowly turn your head to your {state.challenge.removeprefix('turn_')}"
                     return result
                 result.status = "spoof_rejected"
                 result.message = "Could not verify the requested movement. Try again."
@@ -154,7 +161,12 @@ async def stream(socket: WebSocket, action: str, token: str) -> None:
     host = socket.client.host if socket.client else "unknown"
     try:
         while True:
-            data = await socket.receive_bytes()
+            message = await socket.receive()
+            if message["type"] == "websocket.disconnect":
+                return
+            data = message.get("bytes")
+            if data is None:
+                raise HTTPException(422, "Send camera frames as binary JPEG or PNG data")
             response = await run_in_threadpool(_socket_frame, action, token, host, data)
             await socket.send_json(response)
             if response["status"] in {"success", "already_recorded", "cooldown", "spoof_rejected"}:

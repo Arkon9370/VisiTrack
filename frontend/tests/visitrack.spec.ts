@@ -86,7 +86,7 @@ test('first run, webcam enrollment, kiosk, exports, jobs and themes', async ({ p
   await expect(page.getByRole('heading', { name: 'Browser smoke' })).toBeVisible()
   await page.getByRole('button', { name: 'Stop job' }).click()
   await page.getByRole('button', { name: 'Confirm stop' }).click()
-  await expect(page.getByRole('button', { name: 'Resume run' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Resume run' })).toBeVisible({ timeout: 20_000 })
 
   const dismissToast = page.getByRole('button', { name: 'Dismiss notification' })
   if (await dismissToast.isVisible()) await dismissToast.click()

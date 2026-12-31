@@ -7,8 +7,8 @@ treated as sufficient authorization for admin endpoints (user deletion,
 threshold changes, viewing all attendance history, etc.).
 
 Uses bcrypt password hashing (passlib) and JWT bearer tokens (python-jose).
-`JWT_SECRET` MUST be overridden via environment variable outside local dev
-— the default in core/config.py is explicitly a placeholder.
+If `JWT_SECRET` is unset, a random key is generated once and kept in the data
+directory. Known placeholder values are rejected in production.
 """
 
 from __future__ import annotations

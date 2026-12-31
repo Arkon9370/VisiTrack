@@ -64,7 +64,7 @@ export function Kiosk() {
       if (attempt.current !== serial) return
       zone.current = session.timezone
       if (session.challenge) {
-        setResult({ status: 'challenge', message: `Face the camera, then ${session.challenge.replaceAll('_', ' ')}.` })
+        setResult({ status: 'challenge', message: `Face the camera, then slowly ${session.challenge.replace('turn_', 'turn your head to your ')}.` })
       }
       const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:'
       const connection = new WebSocket(`${scheme}//${location.host}/api/v1/kiosk/stream/${direction}/${session.token}`)

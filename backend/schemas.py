@@ -9,6 +9,7 @@ class UserOut(BaseModel):
     id: str
     display_name: str
     slug: str
+    employee_id: str | None = None
     created_at: datetime
     is_active: bool
     consent_at: datetime | None = None

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Camera, Check, ChevronRight, RotateCcw, UserRoundPlus } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { send, useResource, type Person, type Quality, type Result } from './api'
+import { ApiError, send, useResource, type Person, type Quality, type Result } from './api'
 import { captureFrame, qualityIssues, useCamera, VideoPreview } from './camera'
 import { Card, Notice, Page } from './ui'
 
@@ -27,6 +27,9 @@ export function Enrollment({ notify }: { notify: (message: string) => void }) {
   const userId = query.get('person')
   const person = useResource<Person>(userId ? `/users/${userId}` : null)
   const [name, setName] = useState('')
+  const [employeeId, setEmployeeId] = useState('')
+  const [duplicate, setDuplicate] = useState(false)
+  const [different, setDifferent] = useState(false)
   const [consent, setConsent] = useState(false)
   const [retain, setRetain] = useState(false)
   const [optIn, setOptIn] = useState(false)
@@ -38,7 +41,7 @@ export function Enrollment({ notify }: { notify: (message: string) => void }) {
   const [error, setError] = useState('')
   const [done, setDone] = useState<Result>()
 
-  useEffect(() => { if (person.data) setName(person.data.display_name) }, [person.data])
+  useEffect(() => { if (person.data) { setName(person.data.display_name); setEmployeeId(person.data.employee_id || '') } }, [person.data])
   const order = session?.challenge
     ? [poses[0], ...poses.filter(([id]) => id === session.challenge), ...poses.slice(1).filter(([id]) => id !== session.challenge)]
     : poses
@@ -91,6 +94,8 @@ export function Enrollment({ notify }: { notify: (message: string) => void }) {
     try {
       const form = new FormData()
       form.append('display_name', name)
+      form.append('employee_id', employeeId)
+      form.append('confirm_different_person', String(duplicate && different))
       form.append('consent', String(consent))
       form.append('store_crops', String(retain))
       form.append('training_opt_in', String(optIn && retain))
@@ -102,7 +107,10 @@ export function Enrollment({ notify }: { notify: (message: string) => void }) {
       notify(result.message || 'Enrollment saved.')
       const stream = camera.video.current?.srcObject as MediaStream | null
       stream?.getTracks().forEach((track) => track.stop())
-    } catch (err) { setError((err as Error).message) }
+    } catch (err) {
+      setError((err as Error).message)
+      if (err instanceof ApiError && err.code === 'duplicate_face') setDuplicate(true)
+    }
     finally { setBusy(false) }
   }
 
@@ -154,6 +162,7 @@ export function Enrollment({ notify }: { notify: (message: string) => void }) {
         <Card title="Person and consent">
           <div className="stack compact">
             <label className="field">Full name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Sam Rivera" maxLength={120} /></label>
+            <label className="field">Employee ID<input value={employeeId} onChange={(event) => setEmployeeId(event.target.value)} placeholder="Optional, unique per person" maxLength={40} /></label>
             <label className="check"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
               <span>The person consents to face recognition for attendance.</span></label>
             <label className="check"><input type="checkbox" checked={retain} onChange={(event) => {
@@ -166,12 +175,14 @@ export function Enrollment({ notify }: { notify: (message: string) => void }) {
         </Card>
         <Card title="Finish enrollment">
           <p className="muted">Review the crops and select any photo to retake it.</p>
+          {duplicate && <label className="check"><input type="checkbox" checked={different} onChange={(event) => setDifferent(event.target.checked)} />
+            <span>I checked in person: this is a different person who looks similar.</span></label>}
           <div className="actions">
             <button className="button" onClick={save} disabled={busy || Boolean(review) || count < poses.length || !name.trim() || !consent}>
               <UserRoundPlus size={17} /> Save enrollment <ChevronRight size={15} />
             </button>
             {count > 0 && <button className="button secondary" disabled={busy} onClick={() => {
-              setShots({}); setPosition(0); setReview(undefined); setError('')
+              setShots({}); setPosition(0); setDuplicate(false); setDifferent(false); setReview(undefined); setError('')
             }}><RotateCcw size={16} /> Start over</button>}
           </div>
         </Card>

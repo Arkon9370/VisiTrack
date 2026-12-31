@@ -11,6 +11,8 @@ Implements real, computed metrics:
   - brightness   : mean pixel intensity of the grayscale face crop
   - face_size    : detected-face bounding-box area vs. the full frame
   - confidence    : the detector's own confidence for the box (pass-through)
+  - framing      : how much of the face is inside the frame, and whether a
+                   second face of similar size makes the subject ambiguous
 
 Pose (yaw/pitch/roll) estimation requires facial landmarks. MTCNN can supply
 5-point landmarks; when they are not provided, `pose` is reported as `None`
@@ -29,6 +31,9 @@ import numpy as np
 from PIL import Image
 
 from .config import settings
+
+# Share of the detected face box that must fall inside the frame.
+MIN_VISIBLE_RATIO = 0.75
 
 
 @dataclass
@@ -144,6 +149,8 @@ class FaceQualityChecker:
         box: list | None = None,
         detection_confidence: float | None = None,
         landmarks: np.ndarray | None = None,
+        visible_ratio: float | None = None,
+        crowded: bool = False,
     ) -> QualityReport:
         reasons: list[str] = []
 
@@ -186,6 +193,10 @@ class FaceQualityChecker:
             reasons.append("overexposed")
         if face_size_ratio < self.min_face_size_ratio:
             reasons.append("face_too_small")
+        if visible_ratio is not None and visible_ratio < MIN_VISIBLE_RATIO:
+            reasons.append("face_cut_off")
+        if crowded:
+            reasons.append("multiple_faces")
         if pose is not None and abs(pose.yaw) > self.max_abs_yaw:
             reasons.append("extreme_pose")
 

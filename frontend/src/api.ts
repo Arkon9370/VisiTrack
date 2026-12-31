@@ -3,6 +3,10 @@ import { useCallback, useEffect, useState } from 'react'
 const endpoint = '/api/v1'
 export const tokenKey = 'visitrack-session'
 
+export class ApiError extends Error {
+  constructor(message: string, readonly code?: string) { super(message) }
+}
+
 export function headers(input?: HeadersInit) {
   const result = new Headers(input)
   const token = sessionStorage.getItem(tokenKey)
@@ -19,8 +23,8 @@ export async function request(path: string, init: RequestInit = {}) {
   if (!response.ok) {
     const body = await response.json().catch(() => null)
     const detail = body?.detail
-    const message = Array.isArray(detail) ? detail.map((item) => item.msg).join('. ') : detail
-    throw new Error(typeof message === 'string' ? message : `Request failed (${response.status}). Try again.`)
+    const message = Array.isArray(detail) ? detail.map((item) => item.msg).join('. ') : detail?.message ?? detail
+    throw new ApiError(typeof message === 'string' ? message : `Request failed (${response.status}). Try again.`, detail?.code)
   }
   return response
 }
@@ -59,11 +63,11 @@ export function useResource<T>(path: string | null) {
 }
 
 export type Person = {
-  id: string; display_name: string; is_active: boolean; consent_at: string | null;
+  id: string; display_name: string; employee_id: string | null; is_active: boolean; consent_at: string | null;
   needs_reenrollment: boolean; training_opt_in: boolean
 }
 export type EventRow = {
-  id: string; person: string; user_id: string; action: string; timestamp: string; model: string | null
+  id: string; person: string; employee_id: string | null; user_id: string; action: string; timestamp: string; model: string | null
 }
 export type Dataset = {
   id: string; name: string; source: string; purpose: string; notes: string; hash: string;

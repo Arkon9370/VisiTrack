@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import ipaddress
 import os
 import shutil
@@ -252,6 +253,10 @@ def diagnostics() -> list[str]:
 def main() -> None:
     from . import __version__
 
+    for stream in (sys.stdout, sys.stderr):
+        # Windows code pages lack characters such as arrows, and piped output would crash on them.
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="replace")
     argv = sys.argv[1:]
     if frozen() and (not argv or argv[0] not in {"serve", "doctor", "create-admin", "migrate", "backup", "restore", "--version"}):
         argv = ["serve", *argv]

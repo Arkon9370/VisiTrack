@@ -17,7 +17,7 @@ This document describes the application components, their interfaces, the data t
 | --- | --- |
 | Browser application | Presents the administration interface and kiosk. Captures webcam frames with `getUserMedia` and sends downscaled JPEG images. |
 | FastAPI application | Serves the built frontend, authenticates administrative requests, applies kiosk rules, and exposes reports and job status. |
-| Recognition layer | Detects and aligns faces, evaluates photo quality, computes embeddings, and compares them with the active model's gallery. |
+| Recognition layer | Detects and aligns faces, chooses the one in front of the camera, evaluates photo quality, computes embeddings, and compares them with the active model's gallery. |
 | Persistence layer | Uses SQLAlchemy with SQLite by default. Alembic tracks schema changes, including upgrades from the original SQL ledger. |
 | Worker | Executes training, preprocessing, evaluation, and other long-running jobs in a local subprocess. The application exposes job progress through authenticated server-sent events. |
 
@@ -25,8 +25,8 @@ The [README diagrams](../README.md#architecture) illustrate the component bounda
 
 ## Data flow
 
-1. **Enrollment.** An administrator records consent, reviews each capture, and submits the images. The application stores embeddings with the model version. It retains face crops only when separately selected with consent.
-2. **Kiosk attendance.** The kiosk creates a short-lived session scoped to a check-in or check-out. It sends frames concurrently with the UI displaying feedback, with at most one frame awaiting a server result. REST upload routes use the same attendance rules. Successful transitions enter the attendance ledger.
+1. **Enrollment.** An administrator records consent, reviews each capture, and submits the images. The server checks that every photo shows the same person and that the face is not already enrolled under another name. The application stores embeddings with the model version. It retains face crops only when separately selected with consent.
+2. **Kiosk attendance.** The kiosk creates a short-lived session scoped to a check-in or check-out and carrying a random head-turn request. It sends frames concurrently with the UI displaying feedback, with at most one frame awaiting a server result. REST upload routes use the same attendance rules. Successful transitions enter the attendance ledger.
 3. **Reporting.** The database records UTC timestamps. The application calculates local calendar bounds as half-open UTC intervals and formats results using the configured IANA time zone.
 4. **Training and activation.** Dataset metadata and artifacts stay on disk. The job table records status. The worker writes checkpoints, metrics, and output files. Promotion stages embeddings and verifies the users and crops still match the snapshot before committing the target version and gallery together.
 

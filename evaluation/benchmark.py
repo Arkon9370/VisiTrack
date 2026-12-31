@@ -1,16 +1,13 @@
 """
 evaluation/benchmark.py
 ------------------------
-Measures ACTUAL wall-clock latency/throughput of the recognition pipeline
-stages on whatever hardware this is run on. Writes real numbers to
-evaluation/results/benchmark.json — never hard-code a number here.
+Measures wall-clock latency and throughput of each recognition stage on the
+current machine and writes them to evaluation/results/benchmark.json.
 
 Usage:
     python -m evaluation.benchmark --n 50
 
-Requires the ML extras (torch, facenet-pytorch) installed, since it
-exercises the real detector/embedder. If they are not installed, this
-script will raise ImportError rather than fabricate numbers.
+Requires the ML extras (torch, facenet-pytorch).
 """
 
 from __future__ import annotations

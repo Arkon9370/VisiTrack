@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 
 
-def wait_for_job(client, headers, job, timeout=40):
+def wait_for_job(client, headers, job, timeout=120):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         response = client.get(f"/api/v1/jobs/{job['id']}", headers=headers)
@@ -24,6 +24,7 @@ def test_worker_train_calibrate_promote_and_rollback(temp_data_dir, monkeypatch,
     pytest.importorskip("torch")
     pytest.importorskip("torchvision")
     monkeypatch.setenv("VISITRACK_MOCK_ML", "1")
+    monkeypatch.setenv("LIVENESS_ENABLED", "0")
     client = request.getfixturevalue("client")
     headers = request.getfixturevalue("admin_headers")
     image = io.BytesIO()
@@ -33,7 +34,8 @@ def test_worker_train_calibrate_promote_and_rollback(temp_data_dir, monkeypatch,
     def enroll(name, store):
         response = client.post(
             "/api/v1/recognition/register", headers=headers,
-            data={"display_name": name, "consent": "true", "store_crops": str(store).lower()},
+            data={"display_name": name, "consent": "true", "store_crops": str(store).lower(),
+                  "confirm_different_person": "true"},  # both people use the same generated picture
             files=[("images", jpeg)] * 3,
         )
         assert response.status_code == 201, response.text

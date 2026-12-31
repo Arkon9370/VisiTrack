@@ -55,7 +55,8 @@ class User(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     display_name: Mapped[str] = mapped_column(String, nullable=False)
-    slug: Mapped[str] = mapped_column(String, unique=True, index=True, nullable=False)
+    slug: Mapped[str] = mapped_column(String, index=True, nullable=False)  # normalised name, may repeat
+    employee_id: Mapped[str | None] = mapped_column(String, unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 

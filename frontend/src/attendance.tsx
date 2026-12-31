@@ -7,9 +7,12 @@ import { Badge, Card, Dialog, humanize, localTime, Notice, Page, State, Table } 
 
 const actionLabel = (value: string) => value === 'LOGIN' ? 'Check-in' : value === 'LOGOUT' ? 'Check-out' : 'Auto check-out'
 
+const personLabel = (person: Pick<Person, 'display_name' | 'employee_id'>) =>
+  person.employee_id ? `${person.display_name} (${person.employee_id})` : person.display_name
+
 function EventTable({ rows }: { rows: EventRow[] }) {
-  return <Table head={['Person', 'Event', 'Local time']}>{rows.map((row) =>
-    <tr key={row.id}><td className="strong">{row.person}</td>
+  return <Table head={['Person', 'Employee ID', 'Event', 'Local time']}>{rows.map((row) =>
+    <tr key={row.id}><td className="strong">{row.person}</td><td>{row.employee_id || '—'}</td>
       <td><Badge tone={row.action === 'LOGIN' ? 'good' : ''}>{actionLabel(row.action)}</Badge></td>
       <td>{localTime(row.timestamp)}</td></tr>)}</Table>
 }
@@ -53,7 +56,7 @@ export function Dashboard() {
             </Card>
             <Card title="Currently checked in">
               <State empty={data.checked_in.length ? undefined : 'There are no open check-ins.'}>
-                <ul className="list">{data.checked_in.map((row) => <li key={row.name}><strong>{row.name}</strong><span>{localTime(row.time, false)}</span></li>)}</ul>
+                <ul className="list">{data.checked_in.map((row) => <li key={`${row.name} ${row.time}`}><strong>{row.name}</strong><span>{localTime(row.time, false)}</span></li>)}</ul>
               </State>
             </Card>
           </div>
@@ -70,7 +73,8 @@ export function People({ notify }: { notify: (message: string) => void }) {
   const [confirm, setConfirm] = useState<'delete' | 'status'>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const entries = (people.data || []).filter((person) => person.display_name.toLowerCase().includes(search.toLowerCase()))
+  const [employeeId, setEmployeeId] = useState('')
+  const entries = (people.data || []).filter((person) => `${person.display_name} ${person.employee_id || ''}`.toLowerCase().includes(search.toLowerCase()))
 
   async function modify() {
     if (!selected) return
@@ -91,19 +95,31 @@ export function People({ notify }: { notify: (message: string) => void }) {
     finally { setBusy(false) }
   }
 
+  async function saveEmployeeId() {
+    if (!selected) return
+    setBusy(true); setError('')
+    try {
+      const query = new URLSearchParams({ employee_id: employeeId })
+      setSelected(await send<Person>(`/users/${selected.id}?${query}`, undefined, 'PATCH'))
+      notify('Employee ID saved.')
+      people.reload()
+    } catch (err) { setError((err as Error).message) }
+    finally { setBusy(false) }
+  }
+
   return <Page title="People" description="Manage enrollment, consent and attendance access."
     actions={<Link className="button" to="/enrollment">Enroll person</Link>}>
     <Card title="Directory" actions={<label className="search"><Search size={16} /><input aria-label="Search people"
-      placeholder="Search names…" value={search} onChange={(event) => setSearch(event.target.value)} /></label>}>
+      placeholder="Search names or IDs…" value={search} onChange={(event) => setSearch(event.target.value)} /></label>}>
       <State loading={people.loading && !people.data} error={people.error}
         empty={!entries.length ? (search ? 'No people match your search.' : 'No people enrolled yet.') : undefined}>
-        <Table head={['Person', 'Status', 'Consent', '']}>{entries.map((person) => <tr key={person.id}>
-          <td className="strong">{person.display_name}</td>
+        <Table head={['Person', 'Employee ID', 'Status', 'Consent', '']}>{entries.map((person) => <tr key={person.id}>
+          <td className="strong">{person.display_name}</td><td>{person.employee_id || '—'}</td>
           <td><Badge tone={person.needs_reenrollment ? 'warn' : person.is_active ? 'good' : ''}>
             {person.needs_reenrollment ? 'Needs re-enrollment' : person.is_active ? 'Active' : 'Inactive'}
           </Badge></td>
           <td>{person.consent_at ? 'Recorded' : 'Required'}</td>
-          <td><button className="button small secondary" onClick={() => { setSelected(person); setError('') }}>View</button></td>
+          <td><button className="button small secondary" onClick={() => { setSelected(person); setEmployeeId(person.employee_id || ''); setError('') }}>View</button></td>
         </tr>)}</Table>
       </State>
     </Card>
@@ -118,6 +134,10 @@ export function People({ notify }: { notify: (message: string) => void }) {
         </button><button className="button secondary" onClick={() => setConfirm(undefined)} disabled={busy}>Cancel</button></div>
       </> : <>
         <p className="muted">{selected.consent_at ? `Consent recorded ${localTime(selected.consent_at)}.` : 'Consent has not been recorded.'}</p>
+        <form className="actions" onSubmit={(event) => { event.preventDefault(); void saveEmployeeId() }}>
+          <label className="field">Employee ID<input value={employeeId} maxLength={40} onChange={(event) => setEmployeeId(event.target.value)} /></label>
+          <button className="button secondary" type="submit" disabled={busy || employeeId.trim() === (selected.employee_id || '')}>Save ID</button>
+        </form>
         <div className="actions"><Link className="button" to={`/enrollment?person=${selected.id}`}>Re-enroll</Link>
           <Link className="button secondary" to={`/reports?person=${selected.id}`}>Attendance history</Link>
           <button className="button secondary" onClick={() => setConfirm('status')}>{selected.is_active ? 'Deactivate' : 'Reactivate'}</button>
@@ -160,7 +180,7 @@ export function Reports({ notify }: { notify: (message: string) => void }) {
 
   const groups = new Map<string, EventRow[]>()
   for (const row of rows.data || []) {
-    const key = view === 'person' ? row.person : row.timestamp.slice(0, 10)
+    const key = view === 'person' ? personLabel({ display_name: row.person, employee_id: row.employee_id }) : row.timestamp.slice(0, 10)
     groups.set(key, [...(groups.get(key) || []), row])
   }
   return <Page title="Attendance reports" description={`Filter and export events${dashboard.data ? ` in ${dashboard.data.timezone}` : ''}.`}
@@ -173,7 +193,7 @@ export function Reports({ notify }: { notify: (message: string) => void }) {
         <label className="field">Through<input type="date" value={filter.end} onChange={(event) => setFilter({ ...filter, end: event.target.value })} /></label>
         <label className="field">Person<select value={filter.person} onChange={(event) => setFilter({ ...filter, person: event.target.value })}>
           <option value="">All people</option>{(people.data || []).map((person) =>
-            <option key={person.id} value={person.id}>{person.display_name}</option>)}
+            <option key={person.id} value={person.id}>{personLabel(person)}</option>)}
         </select></label>
         <button className="button" type="submit">Apply filters</button>
       </form>

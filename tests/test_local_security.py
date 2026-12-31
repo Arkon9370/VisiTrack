@@ -58,6 +58,7 @@ def test_mock_kiosk_enrollment_report_and_erase(temp_data_dir, monkeypatch, requ
     from PIL import Image
 
     monkeypatch.setenv("VISITRACK_MOCK_ML", "1")
+    monkeypatch.setenv("LIVENESS_ENABLED", "0")
     monkeypatch.setenv("VISITRACK_ENCRYPTION_KEY", Fernet.generate_key().decode())
     monkeypatch.setenv("TEMPORAL_VOTE_WINDOW", "2")
     client = request.getfixturevalue("client")
@@ -162,6 +163,12 @@ def test_liveness_required_for_enrollment_and_kiosk(temp_data_dir, monkeypatch, 
                                   headers={"origin": "http://testserver"}) as socket:
         socket.send_bytes(front[1])
         assert socket.receive_json()["status"] == "liveness_required"
+        # Swapping straight to a turned photo is a jump, so it does not count as a turn.
+        socket.send_bytes(turned[1])
+        assert socket.receive_json()["status"] == "liveness_required"
+        for yaw in (10, 0, 10):
+            socket.send_bytes(frame(yaw)[1])
+            assert socket.receive_json()["status"] == "liveness_required"
         socket.send_bytes(turned[1])
         assert socket.receive_json()["status"] == "success"
 

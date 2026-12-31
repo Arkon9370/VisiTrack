@@ -15,7 +15,7 @@ from ..models import AdminUser, AuditLog, FaceCrop, FaceEmbeddingRecord, User
 from ..runtime import active_model, match_threshold, runtime, seal
 from ..schemas import RecognitionResult
 from ..security import require_role
-from .users import _slugify
+from .users import _slugify, clean_employee_id, same_name
 
 router = APIRouter(
     prefix="/api/v1/recognition", tags=["recognition"], dependencies=[Depends(require_role("MANAGER"))],
@@ -59,6 +59,8 @@ def register(
     store_crops: bool = Form(False),
     training_opt_in: bool = Form(False),
     user_id: str | None = Form(None),
+    employee_id: str | None = Form(None),
+    confirm_different_person: bool = Form(False),
     capture_token: str = Form(""),
     admin: AdminUser = admin_required,
     db: Session = Depends(get_db),
@@ -76,23 +78,35 @@ def register(
         user = db.get(User, user_id) if user_id else None
         if user_id and user is None:
             raise HTTPException(404, "Person not found")
-        existing = db.query(User).filter_by(slug=slug).first()
-        if existing and existing.id != user_id:
-            raise HTTPException(409, "That name is already enrolled.")
+        badge = user.employee_id if user and employee_id is None else clean_employee_id(db, employee_id, user_id)
+        if badge is None and same_name(db, display_name, user_id):
+            raise HTTPException(409, "Someone with this name is already enrolled. Add an employee ID to tell them apart.")
         state = read_capture(capture_token, admin.id, "enrollment") if config.liveness else None
-        accepted = []
-        for upload in images:
+        accepted, numbers = [], []
+        for number, upload in enumerate(images, 1):
             image = rs.load_image(upload.file.read(rs.MAX_FRAME + 1))
             vector, report, crop = rs.assess_and_embed(image, model, config)
             if vector is not None:
                 accepted.append((vector, crop))
+                numbers.append(number)
             if state is not None:
                 state.pose_check(report.get("pose"), settings.liveness_min_confidence)
         if state is not None and not state.verified:
             state.baseline = None
-            raise HTTPException(422, f"Liveness check incomplete. Follow the prompt to {state.challenge.replace('_', ' ')}.")
+            raise HTTPException(422, f"The head turn was too small to confirm. Retake the {state.challenge.replace('_', ' ').capitalize()} photo and turn a little further.")
         if len(accepted) < MIN_ENROLLMENT_IMAGES:
             raise HTTPException(422, f"{len(accepted)} images passed quality checks. Capture at least 3 clear images.")
+        vectors = [vector for vector, _crop in accepted]
+        odd = rs.unlike_the_rest(vectors, settings.enrollment_min_similarity)
+        if odd:
+            if len(odd) * 2 >= len(accepted):
+                raise HTTPException(422, "These photos do not look like one person. Capture them again with one person in view.")
+            listed = ", ".join(str(numbers[i]) for i in odd)
+            raise HTTPException(422, f"Photo {listed} does not look like the same person as the others. Retake it.")
+        twin = rs.already_enrolled(db, vectors, match_threshold(model, config), config, user_id)
+        if twin is not None and not confirm_different_person:
+            raise HTTPException(409, {"code": "duplicate_face", "message":
+                f"This face already matches {twin.display_name}. Re-enroll that person instead, or confirm that this is someone else."})
         if user is None:
             user = User(display_name=display_name.strip(), slug=slug)
             db.add(user)
@@ -108,7 +122,7 @@ def register(
                     delete_subject(manifest.parent, user.id)
             user.embeddings.clear()
             db.query(FaceCrop).filter_by(user_id=user.id).delete()
-        user.display_name, user.slug = display_name.strip(), slug
+        user.display_name, user.slug, user.employee_id = display_name.strip(), slug, badge
         user.consent_at = utc_now()
         user.training_opt_in = training_opt_in
         user.needs_reenrollment = False
@@ -119,7 +133,8 @@ def register(
             if store_crops and crop is not None:
                 db.add(FaceCrop(user_id=user.id, image=seal(crop)))
         db.add(AuditLog(actor=admin.username, action="reenroll" if user_id else "enroll", target=user.id,
-                        detail={"count": len(accepted), "stored_crops": store_crops, "training": training_opt_in}))
+                        detail={"count": len(accepted), "stored_crops": store_crops, "training": training_opt_in,
+                                **({"confirmed_different_from": twin.id} if twin else {})}))
         db.commit()
         if state is not None:
             finish_capture(capture_token)

@@ -65,7 +65,6 @@ class Settings:
             "DATABASE_URL", "sqlite:///" + str(_data_dir() / "visitrack.db")
         )
     )
-    redis_url: str = field(default_factory=lambda: _env_str("REDIS_URL", "redis://localhost:6379/0"))
 
     # -- Model / device ------------------------------------------------------
     models_dir: Path = field(default_factory=lambda: Path(
@@ -85,24 +84,28 @@ class Settings:
     )
 
     # -- Matching -------------------------------------------------------------
-    # NOTE: 0.72 is the value inherited from the original project. It has not
-    # been experimentally calibrated on this deployment's data. Run
-    # evaluation/calibration.py against real enrollment/verification pairs
-    # before trusting this in production. See README "Evaluation" section.
+    # On LFW, 0.72 recognises 95.3% of enrolled people and accepts 0.9% of
+    # strangers (docs/TRAINING.md). Calibrate on your own participants before
+    # relying on it: webcam photos and other populations will score differently.
     face_match_threshold: float = field(default_factory=lambda: _env_float("FACE_MATCH_THRESHOLD", 0.72))
     top_k: int = field(default_factory=lambda: _env_int("TOP_K", 5))
-    index_backend: str = field(default_factory=lambda: _env_str("INDEX_BACKEND", "BRUTE_FORCE"))  # BRUTE_FORCE|FAISS|PGVECTOR
+    index_backend: str = field(default_factory=lambda: _env_str("INDEX_BACKEND", "BRUTE_FORCE"))  # BRUTE_FORCE | FAISS
+
+    # -- Enrollment checks ----------------------------------------------------
+    # Lowest similarity a photo may have to the rest of its own enrollment set.
+    enrollment_min_similarity: float = field(default_factory=lambda: _env_float("ENROLLMENT_MIN_SIMILARITY", 0.5))
 
     # -- Quality gating (defaults are heuristic starting points, not
     # calibrated against a labeled quality dataset — tune per deployment) ---
     quality_min_blur_score: float = field(default_factory=lambda: _env_float("QUALITY_MIN_BLUR_SCORE", 60.0))
     quality_min_brightness: float = field(default_factory=lambda: _env_float("QUALITY_MIN_BRIGHTNESS", 40.0))
     quality_max_brightness: float = field(default_factory=lambda: _env_float("QUALITY_MAX_BRIGHTNESS", 235.0))
-    quality_min_face_size_ratio: float = field(default_factory=lambda: _env_float("QUALITY_MIN_FACE_SIZE_RATIO", 0.08))
+    # 0.05 of a 640x480 frame is a face of about 110x140 pixels, roughly where a seated person is.
+    quality_min_face_size_ratio: float = field(default_factory=lambda: _env_float("QUALITY_MIN_FACE_SIZE_RATIO", 0.05))
     quality_max_abs_yaw: float = field(default_factory=lambda: _env_float("QUALITY_MAX_ABS_YAW", 35.0))
 
     # -- Liveness ---------------------------------------------------------
-    liveness_enabled: bool = field(default_factory=lambda: _env_bool("LIVENESS_ENABLED", False))
+    liveness_enabled: bool = field(default_factory=lambda: _env_bool("LIVENESS_ENABLED", True))
     liveness_min_confidence: float = field(default_factory=lambda: _env_float("LIVENESS_MIN_CONFIDENCE", 0.6))
 
     # -- Real-time recognition / attendance debouncing ----------------------

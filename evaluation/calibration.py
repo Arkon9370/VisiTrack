@@ -5,19 +5,15 @@ Face-verification threshold calibration: turns a set of genuine (same
 identity) and impostor (different identity) cosine-similarity scores into
 an ROC curve, AUC, EER, and a recommended operating threshold.
 
-This module contains the *math* and is fully real/tested. It does NOT ship
-with, or fabricate, pre-computed genuine/impostor scores for VisiTrack's
-model — no evaluation dataset has been run through the pipeline in this
-repo. To actually calibrate:
+To calibrate from a folder of labelled photos:
 
     python -m evaluation.calibration \
         --data-dir /path/to/identity-folders \
         --out         evaluation/results/calibration.json
 
-which will embed every image with the real `FaceEmbedder`, build genuine
-and impostor pair similarity distributions, and write real numbers to
-`evaluation/results/`. Until that is run against real data, any threshold
-in this project is a *default*, not a *calibrated* value.
+This embeds every image, scores all genuine and impostor pairs, and writes the
+curve and thresholds to `evaluation/results/`. Measured results for the default
+threshold are in docs/TRAINING.md.
 """
 
 from __future__ import annotations

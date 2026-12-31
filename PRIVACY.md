@@ -15,7 +15,7 @@ This document describes the data VisiTrack handles, how to manage consent and de
 
 | Data | Storage and use |
 | --- | --- |
-| Enrollment and attendance | The database holds names, enrollment state, consent timestamps, embeddings, attendance, recognition outcomes, and administrative audit records. |
+| Enrollment and attendance | The database holds names, optional employee IDs, enrollment state, consent timestamps, embeddings, attendance, recognition outcomes, and administrative audit records. |
 | Enrollment crops | Stored only when separately enabled with consent. Training use requires its own opt-in. |
 | Kiosk frames | Processed in memory for the current recognition request. |
 | Datasets and runs | Import and capture store selected images, derived crops, provenance, splits, and run metadata. Trained model files can carry privacy risk. |

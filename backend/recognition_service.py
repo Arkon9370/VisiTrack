@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 from threading import RLock
@@ -13,6 +14,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy.orm import Session
 
 from core.config import settings
+from core.detector import Detection
 from core.matcher import EmbeddingIndex, Match, build_index
 from core.quality import FaceQualityChecker
 
@@ -125,10 +127,10 @@ def assess_and_embed(
     if settings.mock_ml:
         width, height = image.size
         crop = image.resize((160, 160))
-        box, probability, landmarks = [0, 0, width, height], 1.0, None
+        face = Detection(crop, [0, 0, width, height], 1.0)
     else:
         try:
-            crop, box, probability, landmarks = get_detector().observe(image)
+            face = get_detector().observe(image)
         except (ImportError, OSError, RuntimeError) as exc:
             raise HTTPException(503, "Face detector unavailable. Check the ML installation in System.") from exc
     checker = FaceQualityChecker(
@@ -136,11 +138,14 @@ def assess_and_embed(
         max_brightness=config.max_brightness, min_face_size_ratio=config.min_face_ratio,
         max_abs_yaw=config.max_yaw,
     )
-    report = checker.assess(image, box=box, detection_confidence=probability, landmarks=landmarks)
-    result = {**report.to_dict(), "box": box, "frame_size": list(image.size)}
-    if crop is None or not report.quality_passed:
+    report = checker.assess(
+        image, box=face.box, detection_confidence=face.probability, landmarks=face.landmarks,
+        visible_ratio=face.visible_ratio, crowded=face.crowded,
+    )
+    result = {**report.to_dict(), "box": face.box, "frame_size": list(image.size)}
+    if face.crop is None or not report.quality_passed:
         return None, result, None
-    return embed_crop(crop, model), result, crop_bytes(crop)
+    return embed_crop(face.crop, model), result, crop_bytes(face.crop)
 
 
 def invalidate_gallery() -> None:
@@ -167,6 +172,26 @@ def refresh_user(db: Session, user_id: str, model_name: str) -> None:
                     _index.add(record.id, vector)
                     _owners[record.id] = person.id
                     _prototypes[record.id] = vector
+
+
+def unlike_the_rest(vectors: list[np.ndarray], minimum: float) -> list[int]:
+    """Return the positions of photos whose typical similarity to the other photos is too low."""
+    scores = np.stack(vectors) @ np.stack(vectors).T
+    return [i for i in range(len(vectors)) if np.median(np.delete(scores[i], i)) < minimum]
+
+
+def already_enrolled(
+    db: Session, vectors: list[np.ndarray], threshold: float, config: RuntimeSettings, user_id: str | None,
+) -> User | None:
+    """Return another active person whom at least half of these photos match."""
+    counts: Counter[str] = Counter()
+    for vector in vectors:
+        counts.update(hit.identity_id for hit in search(db, vector, config, top_k=10_000)
+                      if hit.identity_id != user_id and hit.similarity >= threshold)
+    if not counts:
+        return None
+    owner, matches = counts.most_common(1)[0]
+    return db.get(User, owner) if matches * 2 >= len(vectors) else None
 
 
 def search(

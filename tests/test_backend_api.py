@@ -22,8 +22,8 @@ def test_get_missing_user_404(client, admin_headers):
 
 def test_recognition_endpoints_503_without_ml_stack(client, monkeypatch, admin_headers):
     """
-    On a machine without torch/facenet-pytorch installed (this sandbox),
-    recognition endpoints must fail loudly with 503, not a bare 500/ImportError.
+    Without torch/facenet-pytorch installed, recognition endpoints return a
+    clear 503 instead of a bare 500/ImportError.
     """
     from backend import recognition_service as rs
 

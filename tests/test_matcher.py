@@ -80,11 +80,6 @@ def test_build_index_unknown_backend_raises():
         build_index("NOT_A_REAL_BACKEND")
 
 
-def test_build_index_pgvector_not_implemented():
-    with pytest.raises(NotImplementedError):
-        build_index("PGVECTOR")
-
-
 def test_faiss_removal_keeps_other_embeddings():
     pytest.importorskip("faiss")
     index = build_index("FAISS", dim=3)

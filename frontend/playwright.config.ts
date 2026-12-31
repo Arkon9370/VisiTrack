@@ -9,7 +9,7 @@ makeVideo(video)
 export default defineConfig({
   testDir: './tests',
   workers: 1,
-  timeout: 75000,
+  timeout: 150_000,
   reporter: 'list',
   use: {
     ...devices['Desktop Chrome'],

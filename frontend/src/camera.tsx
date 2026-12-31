@@ -138,6 +138,8 @@ const qualityMessages: Record<string, { problem: string; fix: string }> = {
   too_blurry: { problem: 'Photo is blurry', fix: 'Hold still and let the camera focus. Clean the lens if needed.' },
   overexposed: { problem: 'Photo is too bright', fix: 'Move away from direct light or soften it.' },
   extreme_pose: { problem: 'Head turned too far', fix: 'Turn a little toward the camera while keeping the requested pose.' },
+  face_cut_off: { problem: 'Face is partly outside the picture', fix: 'Move to the middle of the frame.' },
+  multiple_faces: { problem: 'More than one face in view', fix: 'Only one person should stand in front of the camera.' },
   low_detection_confidence: { problem: 'Face is hard to see', fix: 'Keep your face unobstructed and centered in the frame.' },
 }
 

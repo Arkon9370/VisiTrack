@@ -7,9 +7,7 @@
 #   quality     blur/brightness/size/pose quality gating (no torch required)
 #   matcher     1:N vector search abstraction (brute-force / FAISS)
 #   liveness    challenge-response anti-spoofing
-#   database    legacy JSON-file user store (used by the Gradio demo app)
-#   auth        login/logout + CSV attendance logging (Gradio demo app)
-#   trainer     baseline fine-tuning script (cross-entropy)
+#   device      CPU / CUDA / MPS selection
 #
 # Heavy ML dependencies (torch, facenet-pytorch) are imported lazily inside
 # detector.py/embedder.py so core.config and core.quality can be used

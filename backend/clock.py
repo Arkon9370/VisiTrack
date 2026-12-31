@@ -8,6 +8,9 @@ from tzlocal import get_localzone_name
 
 from core.config import settings
 
+# Dates outside this range overflow once shifted between time zones.
+FIRST_DAY, LAST_DAY = date(1970, 1, 1), date(9998, 12, 31)
+
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)

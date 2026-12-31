@@ -45,7 +45,6 @@ The browser camera needs localhost or HTTPS. Allow camera access at the site pro
 | `VISITRACK_TEST_JOB_DELAY` | No | `0` outside tests | Adds a delay to jobs in mock mode. The browser fixture sets it to four seconds. |
 | `VISITRACK_SCREENSHOTS` | No | Unset | Captures the two dashboard images in `docs/screenshots/` during the browser test. |
 | `TOP_K` | No | `5` | Parsed by the configuration module. Recognition scoring uses the persisted **Scoring strategy** and **Prototype count** settings. |
-| `REDIS_URL` | No | Local Redis URL | Parsed by the configuration module. The current queue uses SQL and a local subprocess. |
 
 ## Upgrade and backups
 
@@ -66,7 +65,7 @@ docker run -d --name visitrack-local -p 127.0.0.1:8000:8000 -v visitrack-data:/d
 docker exec -it visitrack-local python -m visitrack create-admin --username admin
 ```
 
-The image builds the React app and serves it with FastAPI. The browser still controls the client webcam. This Docker path was unverified in the development environment. The Docker workflow checks a backend-only build separately from local ML testing.
+The image builds the React app and serves it with FastAPI. The browser still controls the client webcam. The Compose image in [Docker](../DOCKER.md) is the tested route. The Docker workflow checks a backend-only build separately from local ML testing.
 
 ## Verification
 
@@ -84,7 +83,7 @@ The first accepted frame took 2,973.0 ms on CPU and 6,055.5 ms on CUDA, includin
 
 Backend tests and the CPU synthetic smoke ran locally on Python 3.10, 3.11 and 3.12. The optional FAISS add/search/removal test passed with `faiss-cpu==1.8.0.post1` on Python 3.11. SQLite backup/restore, the launcher over HTTP and HTTPS, and Playwright enrollment, kiosk, exports and job cancellation also passed locally. CI workflows are configured to repeat the automated checks.
 
-A later session verified physical-webcam enrollment and kiosk check-in with the real CUDA model under WSL 2. The ledger entry matched the dashboard, report, and CSV export. Physical-webcam check-out, production-dataset accuracy, an official LFW run, Apple MPS, full Docker deployment, and native Windows and macOS execution are to be confirmed. The timings above cover one repeated public image.
+A later session verified physical-webcam enrollment and kiosk check-in with the real CUDA model under WSL 2. The ledger entry matched the dashboard, report, and CSV export. An [official LFW run](TRAINING.md#accuracy-on-lfw), the Compose CPU image, and the standalone Windows and Linux CPU builds followed on 23 December 2026. On Windows the integrated webcam streamed to the packaged app through Edge. Physical-webcam check-out, accuracy with real participants, Apple MPS, CUDA builds, and macOS are to be confirmed. The timings above cover one repeated public image.
 
 Regenerate the historical theme screenshots from the virtual environment.
 

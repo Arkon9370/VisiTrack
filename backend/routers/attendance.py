@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from sqlalchemy.orm import Session
 
 from .. import recognition_service as rs
-from ..clock import day_bounds, local_zone, utc_now
+from ..clock import FIRST_DAY, LAST_DAY, day_bounds, local_zone, utc_now
 from ..db import get_db
 from ..limits import limit_kiosk, peer
 from ..models import AttendanceEvent, User
@@ -45,8 +46,8 @@ def today(db: Session = Depends(get_db)) -> list[AttendanceEvent]:
 
 @router.get("/history", response_model=list[AttendanceEventOut], dependencies=[reader])
 def history(
-    start_date: date | None = None,
-    end_date: date | None = None,
+    start_date: Annotated[date | None, Query(ge=FIRST_DAY, le=LAST_DAY)] = None,
+    end_date: Annotated[date | None, Query(ge=FIRST_DAY, le=LAST_DAY)] = None,
     db: Session = Depends(get_db),
 ) -> list[AttendanceEvent]:
     zone = local_zone(runtime(db).timezone)

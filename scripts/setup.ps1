@@ -2,7 +2,7 @@ $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 if ($env:VISITRACK_PYTHON) {
     & $env:VISITRACK_PYTHON -c "import sys; sys.exit(not (3, 10) <= sys.version_info[:2] <= (3, 12))"
-    if ($LASTEXITCODE -ne 0) { throw "VISITRACK_PYTHON must point to Python 3.10–3.12." }
+    if ($LASTEXITCODE -ne 0) { throw "VISITRACK_PYTHON must point to Python 3.10 to 3.12." }
     & $env:VISITRACK_PYTHON -m venv .venv
 } else {
     $version = $null
@@ -13,7 +13,7 @@ if ($env:VISITRACK_PYTHON) {
             break
         }
     }
-    if (!$version) { throw "Install Python 3.10–3.12 or set VISITRACK_PYTHON to its executable." }
+    if (!$version) { throw "Install Python 3.10 to 3.12 or set VISITRACK_PYTHON to its executable." }
     & py "-$version" -m venv .venv
 }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

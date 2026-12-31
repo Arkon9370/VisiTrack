@@ -19,18 +19,20 @@ This document tracks implementation milestones and distinguishes completed verif
 | React interface and kiosk | Completed | Playwright covers fake-camera enrollment, photo review, check-in, check-out, exports, and both themes. |
 | Local CLI and packaging | Completed | Local verification covered HTTP and HTTPS launch, diagnostics, migration, backup, and restore. The commit history records the Gradio replacement. |
 | Real pretrained inference | Completed | CPU and CUDA smoke tests used a public example. A separate physical-webcam session verified enrollment and check-in on CUDA under WSL 2. |
+| Official LFW evaluation | Completed | 99.33% on 6,000 pairs. See [Accuracy on LFW](TRAINING.md#accuracy-on-lfw). |
+| CPU packaging | Completed | The Compose image and the Windows build passed enrollment, duplicate, liveness, and report checks with the real model. The Linux build passed its self-test in an offline Ubuntu 22.04 container. |
 
 ## Pending verification
 
-- Physical-webcam check-out, production data accuracy, and an official LFW evaluation are to be confirmed.
-- End-to-end Docker, native Windows, native macOS, Apple MPS, PostgreSQL, Kaggle, and hosted CI results are to be confirmed.
+- Physical-webcam check-out and accuracy with real participants are to be confirmed.
+- CUDA builds, native macOS, Apple MPS, PostgreSQL, Kaggle, and hosted CI results are to be confirmed.
 - Capacity and reliability for multiple kiosks are to be confirmed.
 
 ## Owner decisions
 
 - Confirm the dataset and usage rights for the target deployment.
 - Define consent, retention, and erasure procedures and select an operating threshold after calibration.
-- Confirm the project licence, contribution policy, and release scope.
+- Confirm the contribution policy and release scope.
 
 ## Related documents
 

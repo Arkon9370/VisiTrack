@@ -26,7 +26,7 @@ VisiTrack targets one trusted local machine. The default launcher listens on loo
 
 ## Recognition limits
 
-The optional liveness check requests a randomized left or right head movement. A replayed video or mask can defeat it. If impersonation has material consequences, use a supervised attendance procedure and provide an alternative for people who cannot or choose not to use the camera.
+The liveness check is on by default. It asks for a head turn in a random direction and requires the turn to happen gradually across frames, so a printed photo, or swapping between two photos, does not pass. A replayed video or mask can defeat it, and it has not been tested against a labelled spoofing dataset. If impersonation has material consequences, use a supervised attendance procedure and provide an alternative for people who cannot or choose not to use the camera.
 
 Biometric payload encryption covers the classes listed in [Privacy](PRIVACY.md#encryption). Protect names, attendance, audit data, and archives with appropriate local access and storage controls.
 

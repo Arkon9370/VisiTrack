@@ -3,9 +3,7 @@ backend/db.py
 --------------
 SQLAlchemy engine/session wiring. Defaults to a local SQLite file
 (`DATABASE_URL` unset) so the backend runs with zero external services for
-local development/demoing. Point `DATABASE_URL` at Postgres
-(`postgresql+psycopg2://...`) for the docker-compose / production setup —
-no code changes needed, SQLAlchemy + Alembic work against both.
+local use. `DATABASE_URL` can point at Postgres (`postgresql+psycopg2://...`).
 """
 
 from __future__ import annotations

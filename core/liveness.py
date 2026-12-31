@@ -3,19 +3,11 @@ core/liveness.py
 -----------------
 Anti-spoofing / liveness abstraction.
 
-Honesty note: this module implements **challenge-response liveness**
-(ask the user to turn left/right/up/down across a short frame sequence and
-check that estimated pose actually moves the requested way). This is a
-practical, dependency-light approach that raises the bar against a static
-printed photo, but it is NOT a certified presentation-attack-detection
-(PAD) system and will not reliably catch a played video of the enrolled
-user performing the same motions, or a 3D mask. Document this limitation
-wherever `LivenessDetector` is used — do not describe it as
-spoof-proof.
-
-The interface is designed so a learned PAD model (e.g. a CNN classifier
-trained on live vs. spoof datasets such as CASIA-FASD/OULU-NPU) could be
-dropped in later as `LearnedLivenessDetector` without changing callers.
+Challenge-response liveness: ask the person to turn their head and check that
+the estimated pose moves that way. The kiosk also requires the turn to happen
+gradually (see backend/capture.py), which stops a still photo and a quick swap
+between two photos. A replayed video of the person turning, or a mask, can
+still pass. This is not certified presentation-attack detection.
 """
 
 from __future__ import annotations

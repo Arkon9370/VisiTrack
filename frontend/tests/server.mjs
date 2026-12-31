@@ -10,7 +10,7 @@ const child = spawn(process.env.VISITRACK_TEST_PYTHON || 'python', [
   cwd: resolve('..'),
   stdio: 'inherit',
   env: { ...process.env, VISITRACK_DATA_DIR: data, DATABASE_URL: `sqlite:///${join(data, 'test.db')}`,
-    VISITRACK_ENV: 'development', VISITRACK_MOCK_ML: '1', VISITRACK_TEST_JOB_DELAY: '4',
+    VISITRACK_ENV: 'development', VISITRACK_MOCK_ML: '1', LIVENESS_ENABLED: '0', VISITRACK_TEST_JOB_DELAY: '4',
     VISITRACK_TIMEZONE: 'Asia/Kolkata', CORS_ORIGINS: '', TEMPORAL_VOTE_WINDOW: '3' },
 })
 for (const signal of ['SIGTERM', 'SIGINT']) {

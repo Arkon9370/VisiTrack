@@ -3,16 +3,11 @@ core/matcher.py
 ----------------
 Abstraction over "given a query embedding, find the closest known
 identities" so the search backend can be swapped via configuration
-(`INDEX_BACKEND=BRUTE_FORCE|FAISS|PGVECTOR`) without touching callers.
+(`INDEX_BACKEND=BRUTE_FORCE|FAISS`) without touching callers.
 
-Only `BruteForceIndex` is a full implementation here — it's O(N) per query,
-correct, dependency-free (numpy only), and perfectly adequate for the
-gallery sizes (tens to low hundreds of users) this project realistically
-enrolls locally. `FAISSIndex` is provided but requires `faiss-cpu`/`faiss-gpu`
-to be installed; it is not benchmarked against brute force in this repo
-because no representative dataset/hardware benchmark has actually been run
-— see evaluation/benchmark.py to produce real numbers before claiming a
-speedup.
+`BruteForceIndex` is the default: exact, O(N) per query, numpy only, and fast
+enough for tens to low hundreds of people. `FAISSIndex` is an optional exact
+alternative that needs `faiss-cpu`.
 """
 
 from __future__ import annotations
@@ -172,9 +167,4 @@ def build_index(backend: str, dim: int = 512) -> EmbeddingIndex:
         return BruteForceIndex(dim=dim)
     if backend == "FAISS":
         return FAISSIndex(dim=dim)
-    if backend == "PGVECTOR":
-        raise NotImplementedError(
-            "PGVECTOR backend is not implemented in this repo yet — see ROADMAP.md. "
-            "Use BRUTE_FORCE or FAISS."
-        )
     raise ValueError(f"Unknown INDEX_BACKEND: {backend}")

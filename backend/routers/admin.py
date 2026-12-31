@@ -6,9 +6,9 @@ import shutil
 from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from core.config import settings
 from core.embedder import weights_file
 
-from ..clock import day_bounds, local_zone, utc_now
+from ..clock import FIRST_DAY, LAST_DAY, day_bounds, local_zone, utc_now
 from ..db import get_db
 from ..models import AttendanceEvent, AuditLog, AuthenticationEvent, User
 from ..recognition_service import ml_stack_available
@@ -26,34 +26,37 @@ from ..security import require_role
 router = APIRouter(prefix="/api/v1/admin", dependencies=[Depends(require_role("MANAGER"))])
 
 
+ReportDate = Annotated[date | None, Query(ge=FIRST_DAY, le=LAST_DAY)]
+
+
 def report_rows(db: Session, start: date | None, end: date | None, user_id: str | None) -> list[dict]:
     zone = local_zone(runtime(db).timezone)
     today = utc_now().astimezone(zone).date()
     start, end = start or end or today, end or today
     if end < start or (end - start).days > 366:
         raise HTTPException(422, "Choose a date range of at most one year.")
-    query = select(AttendanceEvent, User.display_name).join(User, User.id == AttendanceEvent.user_id).where(
+    query = select(AttendanceEvent, User.display_name, User.employee_id).join(User, User.id == AttendanceEvent.user_id).where(
         AttendanceEvent.timestamp >= day_bounds(start, zone)[0],
         AttendanceEvent.timestamp < day_bounds(end, zone)[1],
     )
     if user_id:
         query = query.where(AttendanceEvent.user_id == user_id)
     return [
-        {"id": event.id, "person": name, "user_id": event.user_id, "action": event.event,
+        {"id": event.id, "person": name, "employee_id": employee_id, "user_id": event.user_id, "action": event.event,
          "timestamp": event.timestamp.astimezone(zone).isoformat(), "model": event.model_version}
-        for event, name in db.execute(query.order_by(AttendanceEvent.timestamp.desc()))
+        for event, name, employee_id in db.execute(query.order_by(AttendanceEvent.timestamp.desc()))
     ]
 
 
 @router.get("/reports")
 def reports(
-    start: date | None = None, end: date | None = None, user_id: str | None = None,
+    start: ReportDate = None, end: ReportDate = None, user_id: str | None = None,
     format: Literal["json", "csv", "xlsx"] = "json", db: Session = Depends(get_db),
 ):
     rows = report_rows(db, start, end, user_id)
     if format == "json":
         return rows
-    headers = ("Person", "Action", "Local timestamp", "Model")
+    headers = ("Employee ID", "Person", "Action", "Local timestamp", "Model")
     def safe_cell(value: str | None) -> str:
         text = value or ""
         if text.lstrip().startswith(("=", "+", "-", "@")) or text.startswith(("\r", "\n", "\t")):
@@ -61,7 +64,7 @@ def reports(
         return text
 
     contents = [
-        tuple(safe_cell(row[key]) for key in ("person", "action", "timestamp", "model"))
+        tuple(safe_cell(row[key]) for key in ("employee_id", "person", "action", "timestamp", "model"))
         for row in rows
     ]
     if format == "xlsx":

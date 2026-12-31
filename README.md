@@ -10,7 +10,7 @@ Working local application with deployment validation in progress.
 
 **Last updated**
 
-December 8, 2026.
+December 23, 2026.
 
 | Feature                                                             | Status      | Notes                                                                                                     |
 | ------------------------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------- |
@@ -22,8 +22,10 @@ December 8, 2026.
 | Dataset import and preprocessing                                    | Completed   | Tested ZIP import, preprocessing, duplicate handling, and identity-disjoint splits using generated data.  |
 | Training, calibration, promotion, and rollback                      | Completed   | Tested with generated data. Production-dataset results are to be confirmed.                               |
 | Local launch and SQLite maintenance                                 | Completed   | HTTP, HTTPS, migrations, backup, and restore were verified locally.                                       |
-| Docker, native Windows and macOS, Apple MPS, PostgreSQL, and Kaggle | In Progress | Implementation or setup instructions exist. End-to-end verification is to be confirmed.                   |
-| Production accuracy and official LFW evaluation                     | In Progress | Evaluation tools exist. Representative results are to be confirmed.                                       |
+| Docker CPU image, standalone Windows and Linux CPU builds           | Completed   | Built locally. The container and the Windows app were tested with the real model, and the Linux app with its offline self-test. |
+| CUDA builds, macOS, Apple MPS, PostgreSQL, and Kaggle               | In Progress | Implementation or setup instructions exist. End-to-end verification is to be confirmed.                   |
+| Official LFW evaluation                                             | Completed   | 99.33% on the 6,000 official pairs. See [Measured accuracy](#measured-accuracy).                          |
+| Production accuracy                                                 | In Progress | Results with a webcam and real participants are to be confirmed.                                          |
 | Shared deployment across multiple kiosks                            | Planned     | Documented as a possible expansion. Scope and schedule are to be confirmed.                               |
 
 ## Table of contents
@@ -31,20 +33,21 @@ December 8, 2026.
 1. [Project status](#project-status)
 2. [Overview](#overview)
 3. [Key features](#key-features)
-4. [Screenshots](#screenshots)
-5. [Tech stack](#tech-stack)
-6. [Architecture](#architecture)
-7. [Project structure](#project-structure)
-8. [Prerequisites](#prerequisites)
-9. [Installation and setup](#installation-and-setup)
-10. [Configuration](#configuration)
-11. [Running the application](#running-the-application)
-12. [User guide](#user-guide)
-13. [API reference](#api-reference)
-14. [Testing](#testing)
-15. [Troubleshooting](#troubleshooting)
-16. [Roadmap](#roadmap)
-17. [Contributing, licence, and acknowledgements](#contributing-licence-and-acknowledgements)
+4. [Measured accuracy](#measured-accuracy)
+5. [Screenshots](#screenshots)
+6. [Tech stack](#tech-stack)
+7. [Architecture](#architecture)
+8. [Project structure](#project-structure)
+9. [Prerequisites](#prerequisites)
+10. [Installation and setup](#installation-and-setup)
+11. [Configuration](#configuration)
+12. [Running the application](#running-the-application)
+13. [User guide](#user-guide)
+14. [API reference](#api-reference)
+15. [Testing](#testing)
+16. [Troubleshooting](#troubleshooting)
+17. [Roadmap](#roadmap)
+18. [Contributing, licence, and acknowledgements](#contributing-licence-and-acknowledgements)
 
 ## Overview
 
@@ -52,16 +55,31 @@ Manual sign-in separates attendance records from identity verification and makes
 
 The browser supplies the webcam. FastAPI serves the administration interface and kiosk from the same origin. SQLite and the local filesystem hold attendance data, model files, and datasets.
 
-Baseline weights require one explicit download or offline installation. The default match threshold is a starting value. Accuracy depends on the camera, lighting, population, and calibration data. Optional head-movement checks provide limited protection against impersonation. Keep an alternative attendance procedure and obtain appropriate consent before enrollment. See [Privacy](PRIVACY.md) and [Security](SECURITY.md).
+Baseline weights require one explicit download or offline installation. The default match threshold is supported by the [LFW measurement](#measured-accuracy). Real accuracy depends on the camera, lighting, population, and calibration data. The head-turn check blocks a printed photo but not a replayed video or a mask. Keep an alternative attendance procedure and obtain appropriate consent before enrollment. See [Privacy](PRIVACY.md) and [Security](SECURITY.md).
 
 ## Key features
 
-1. Review seven webcam views during enrollment and retake any photo that fails the quality checks.
-2. Confirm attendance through a kiosk that requires consecutive matching frames and limits duplicate events.
+1. Review seven webcam views during enrollment and retake any photo that fails the quality checks. Enrollment refuses photos of two different people and faces that are already enrolled.
+2. Confirm attendance through a kiosk that requires a head turn and consecutive matching frames, and limits duplicate events.
 3. Review daily attendance, filter by person or date, and export CSV or XLSX.
 4. Record consent, control optional crop retention and training participation, and fulfill erasure requests.
 5. Import datasets, inspect preprocessing results, train a candidate, and compare it with the baseline before promotion.
 6. Run database migrations, diagnostics, backup, and restore from the command line.
+
+## Measured accuracy
+
+Measured on [Labeled Faces in the Wild](docs/DATASETS.md) with the pretrained FaceNet weights and this app's own face selection and matching rules.
+
+| Test | Result |
+| --- | --- |
+| Official LFW verification, 6,000 pairs, 10 folds | 99.33% ± 0.11% |
+| Enrolled people recognised at the default threshold, 127 people and 635 new photos | 95.3% |
+| Enrolled people named as someone else, same photos | 0.3% |
+| People who never enrolled but were accepted, 6,818 photos | 0.9% |
+| Enrollment sets with one wrong person's photo that were refused | 99.2% |
+| Genuine enrollment sets refused by mistake, 127 sets | 3.1% |
+
+Each figure is for a single photo. The kiosk also needs five matching frames in a row and a head turn. LFW holds press photos of public figures, so results with a webcam and your own participants will differ. The weights are pretrained and were not trained by this project. See [how to repeat the measurement](docs/TRAINING.md#accuracy-on-lfw).
 
 ## Screenshots
 
@@ -88,10 +106,10 @@ The last column describes technical benefits. See [Design decisions](docs/DECISI
 | Technology | Version | Used For | Why It Was Chosen |
 | --- | --- | --- | --- |
 | React and React DOM | 18.3.1 | Administration interface and kiosk | Reusable components for stateful browser screens. |
-| React Router DOM | 6.28.2 | Client-side navigation | Maps URLs to screens in a single-page application. |
+| React Router DOM | 7.18.8 | Client-side navigation | Maps URLs to screens in a single-page application. |
 | TypeScript | 5.9.3 | Frontend source | Checks data and component interfaces during development. |
 | Node.js | 22 | Frontend build runtime | Runs the JavaScript build and test toolchain. |
-| Vite | 6.4.1 | Development server and frontend assets | Supports local development and builds static assets for FastAPI. |
+| Vite | 6.4.6 | Development server and frontend assets | Supports local development and builds static assets for FastAPI. |
 | Recharts and Lucide React | 2.15.4 and 0.468.0 | Charts and interface icons | Provides React-based presentation components. |
 
 ### Backend and storage
@@ -160,7 +178,7 @@ sequenceDiagram
     A-->>B: Short-lived session token
     B->>A: Open WebSocket and send a frame
     loop Until a terminal result
-        A->>R: Check frame and match embedding
+        A->>R: Check frame, match embedding and follow the head turn
         R-->>A: Quality and match result
         A-->>B: Return feedback when another frame is needed
     end
@@ -213,7 +231,7 @@ git clone https://github.com/Arkon9370/VisiTrack.git
 cd VisiTrack
 ```
 
-Verification took place in WSL 2, with a host browser for the live webcam workflow and Chromium for the isolated demo. Fresh native Windows, macOS, and Linux installations and a complete Docker build are to be confirmed.
+Verification took place in WSL 2, with a host browser for the live webcam workflow and Chromium for the isolated demo. The Docker CPU image and the standalone Windows and Linux CPU builds were also built and tested. `scripts/setup.ps1` was tested on Windows with the CPU packages. macOS is to be confirmed.
 
 ### Windows without Docker
 
@@ -245,7 +263,7 @@ docker run -d --name visitrack-local -p 127.0.0.1:8000:8000 -v visitrack-data:/d
 docker exec -it visitrack-local python -m visitrack create-admin --username admin
 ```
 
-The full image build and container workflow are to be confirmed. The configured CI job builds and checks a backend-only variant. See [Operations](docs/OPERATIONS.md#optional-lan-and-docker).
+Compose is the tested route. See [Docker](DOCKER.md). The configured CI job builds and checks a backend-only variant of this simpler image.
 
 ## Configuration
 
@@ -276,10 +294,11 @@ Set optional variables in the shell or in a local `.env` read by the launcher. S
 | `QUALITY_MIN_BLUR_SCORE` | No | `60.0` | Minimum blur score. |
 | `QUALITY_MIN_BRIGHTNESS` | No | `40.0` | Minimum image brightness. |
 | `QUALITY_MAX_BRIGHTNESS` | No | `235.0` | Maximum image brightness. |
-| `QUALITY_MIN_FACE_SIZE_RATIO` | No | `0.08` | Minimum face-area ratio. |
+| `QUALITY_MIN_FACE_SIZE_RATIO` | No | `0.05` | Smallest share of the frame a face may fill. |
 | `QUALITY_MAX_ABS_YAW` | No | `35.0` | Maximum absolute yaw estimate. |
 | `FACE_MATCH_THRESHOLD` | No | `0.72` | Fallback similarity threshold when no applicable calibration or override exists. |
-| `LIVENESS_ENABLED` | No | `false` | Enables the optional head-movement check. |
+| `LIVENESS_ENABLED` | No | `true` | Asks for a small head turn at enrollment and at the kiosk. Set it to `false` with mock recognition, whose generated faces cannot turn. |
+| `ENROLLMENT_MIN_SIMILARITY` | No | `0.50` | Lowest typical similarity between one enrollment photo and the others. Lower scores are treated as a different person. |
 | `LIVENESS_MIN_CONFIDENCE` | No | `0.6` | Minimum head-movement confidence. |
 | `RECOGNITION_FRAME_INTERVAL` | No | `5` | Kiosk frame rate in frames per second. |
 | `TEMPORAL_VOTE_WINDOW` | No | `5` | Number of consecutive matching frames. |
@@ -359,15 +378,15 @@ Open `http://localhost:8000` if the launcher does not open a browser. Use `visit
 
 ### Enroll a person and review photos
 
-1. Select **Enroll person**, enter a name, record consent, and choose whether to retain crops or permit training use. Select **Enable camera**. [Enrollment camera](docs/images/06-enrollment-camera.png)
+1. Select **Enroll person**, enter a name and an optional employee ID, record consent, and choose whether to retain crops or permit training use. Select **Enable camera**. [Enrollment camera](docs/images/06-enrollment-camera.png)
 2. Follow each pose prompt and select **Capture photo**. Review the still image and check result. Select **Retake photo** for any reported issue. [Photo requiring a retake](docs/images/07-enrollment-retake.png)
-3. Select **Use photo** after a pass. Repeat for all seven views and select **Save enrollment**. The app confirms how many images were used. [Accepted photo](docs/images/08-enrollment-photo-approved.png) and [enrollment confirmation](docs/images/09-enrollment-complete.png)
+3. Select **Use photo** after a pass. Repeat for all seven views and select **Save enrollment**. The app confirms how many images were used. Two people can share a name if at least one has an employee ID. If the face already belongs to someone, re-enroll that person or tick the box confirming this is someone else. [Accepted photo](docs/images/08-enrollment-photo-approved.png) and [enrollment confirmation](docs/images/09-enrollment-complete.png)
 
 ![Enrollment review showing a captured demo frame and three reasons to retake it](docs/images/07-enrollment-retake.png)
 
 ### Check in and check out
 
-1. Open the kiosk and enable the camera. Select **Check in** and hold position while the app evaluates consecutive frames. The confirmation shows the person and time. [Check-in confirmation](docs/images/10-kiosk-check-in.png)
+1. Open the kiosk and enable the camera. Select **Check in**, slowly turn your head the way the screen asks, and hold still while the app compares several frames. The confirmation shows the person and time. [Check-in confirmation](docs/images/10-kiosk-check-in.png)
 2. Select **Check out** when leaving. The kiosk displays a separate confirmation. [Check-out confirmation](docs/images/11-kiosk-check-out.png)
 
 ![Kiosk confirming a check-in for the generated demo participant](docs/images/10-kiosk-check-in.png)
@@ -435,7 +454,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The browser test uses an isolated SQLite database and generated camera frames. Optional Torch and FAISS tests depend on the packages installed. The audit recorded 55 passing backend tests and one passing Playwright workflow. See [Operations](docs/OPERATIONS.md#verification) for platform coverage and benchmark scope.
+The browser test uses an isolated SQLite database and generated camera frames. Tests in `tests/test_real_model.py` use the real detector and FaceNet weights. They are skipped until you run `python -m scripts.fetch_test_assets`, which downloads the weights and two public-domain NASA portraits. Optional Torch and FAISS tests depend on the packages installed. The latest local run passed 75 backend tests and one Playwright workflow. See [Operations](docs/OPERATIONS.md#verification) for platform coverage and benchmark scope.
 
 ## Troubleshooting
 
@@ -452,8 +471,8 @@ The browser test uses an isolated SQLite database and generated camera frames. O
 
 | Item | Status | Next evidence needed |
 | --- | --- | --- |
-| Production calibration | In Progress | Representative consented data, operating threshold, and measured error rates. |
-| Deployment verification | In Progress | A full Docker run and native platform tests. |
+| Production calibration | In Progress | Webcam photos from consenting participants, and the error rates measured on them. |
+| Deployment verification | In Progress | CUDA builds, macOS, and a hosted release run. |
 | Multi-kiosk deployment | Planned | Confirm scope and requirements for shared job state, storage, and device authentication. |
 
 Dates and release commitments are to be confirmed. See [Project progress](docs/PROGRESS.md).
@@ -466,8 +485,8 @@ Run the relevant checks in [Testing](#testing) and describe the environment and 
 
 ### Licence
 
-To be confirmed. The repository has no tracked project licence file. Third-party components, pretrained weights, and datasets are subject to their respective terms. See [Datasets](docs/DATASETS.md).
+The project code is available under the [MIT licence](LICENSE). Third-party components, pretrained weights, and datasets are subject to their respective terms. See [Datasets](docs/DATASETS.md).
 
 ### Acknowledgements
 
-The baseline uses the [facenet-pytorch implementation and weight release](https://github.com/timesler/facenet-pytorch/releases/tag/v2.2.9). The real-image smoke check used the NASA astronaut example distributed by [scikit-image](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut). Dataset sources and evaluation protocols are credited in [Datasets](docs/DATASETS.md).
+The baseline uses the [facenet-pytorch implementation and weight release](https://github.com/timesler/facenet-pytorch/releases/tag/v2.2.9). The real-model tests use NASA portraits of [Eileen Collins](https://commons.wikimedia.org/wiki/File:Commander_Eileen_Collins_-_GPN-2000-001177.jpg) and [Kalpana Chawla](https://commons.wikimedia.org/wiki/File:Kalpana_Chawla,_NASA_photo_portrait_in_orange_suit.jpg), both in the public domain. The real-image smoke check used the NASA astronaut example distributed by [scikit-image](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut). Dataset sources and evaluation protocols are credited in [Datasets](docs/DATASETS.md).

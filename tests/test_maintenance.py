@@ -1,5 +1,8 @@
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 
 
 def test_import_legacy_and_restore(client, temp_data_dir, tmp_path):
@@ -62,3 +65,10 @@ def test_import_legacy_and_restore(client, temp_data_dir, tmp_path):
 
     assert Path(path).read_bytes() == model_file.read_bytes()
     assert Path(path).is_relative_to(restored)
+
+
+def test_doctor_output_survives_a_legacy_code_page(tmp_path):
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252", "VISITRACK_DATA_DIR": str(tmp_path)}
+    result = subprocess.run([sys.executable, "-m", "visitrack", "doctor"], capture_output=True, env=env, timeout=120)
+    assert b"codec can't encode" not in result.stdout + result.stderr
+    assert b"Baseline weights missing" in result.stdout
